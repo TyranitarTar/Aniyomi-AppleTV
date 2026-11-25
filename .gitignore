@@ -1,0 +1,7 @@
+.DS_Store
+.env
+.build/
+build/
+DerivedData/
+xcuserdata/
+*.ipa

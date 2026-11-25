@@ -1,0 +1,64 @@
+name: Build tvOS IPA
+
+on:
+  push:
+    branches: [main, codex/tvos-ipa]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build for Apple TV
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          if ! xcrun --sdk appletvos --show-sdk-path; then
+            xcodebuild -downloadPlatform tvOS
+          fi
+          xcodebuild \
+            -project AppleTV.xcodeproj \
+            -scheme AppleTV \
+            -configuration Release \
+            -sdk appletvos \
+            -destination 'generic/platform=tvOS' \
+            -derivedDataPath "$RUNNER_TEMP/AnimeTVBuild" \
+            CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            build
+
+      - name: Verify and package the device app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/AnimeTVBuild/Build/Products/Release-appletvos/AppleTV.app"
+          plist="$app/Info.plist"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")" == AppleTVOS ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$plist")" == 3 ]]
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          xcrun lipo -verify_arch arm64 "$app/$executable"
+          xcrun vtool -show-build "$app/$executable"
+          mkdir -p "$RUNNER_TEMP/AnimeTVStaging/Payload" build
+          ditto "$app" "$RUNNER_TEMP/AnimeTVStaging/Payload/AppleTV.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/AnimeTVStaging/Payload" build/AnimeTV-tvOS.ipa
+          unzip -tq build/AnimeTV-tvOS.ipa
+          shasum -a 256 build/AnimeTV-tvOS.ipa
+
+      - name: Upload IPA for ATVLoadly
+        uses: actions/upload-artifact@v6
+        with:
+          name: AnimeTV-tvOS
+          path: build/AnimeTV-tvOS.ipa
+          if-no-files-found: error
+          retention-days: 14
