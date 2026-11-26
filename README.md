@@ -24,3 +24,5 @@ Open `http://192.168.1.10:4567` on the PC, substituting your address. Install an
 The Compose service persists extensions and preferences in its `data` volume. Its gateway keeps rewritten HLS playlist and segment links on the same origin. The app passes stream headers and the source ID to Miwayomi, which makes upstream requests and handles byte ranges. AVPlayer handles compatible HLS and direct files. A source’s availability and stream formats determine whether each episode can play.
 
 The Docker build uses the [M-Extension-Server v1.1.1 headless converter](https://github.com/kodjodevf/M-Extension-Server/releases/tag/ios-runtime-v11) for anime APKs. It rebuilds previously generated anime JARs so extensions that failed JVM verification can register. Existing APKs, preferences and the Miwayomi API stay in place. The container builds the converter integration from source and downloads the checksum-pinned upstream JAR.
+
+In Miwayomi’s browser player, use **Subtitles** under the video when the selected stream supplies external tracks. The player supports WebVTT, SRT and dialogue text from ASS files. ASS positioning, fonts and karaoke effects are omitted.

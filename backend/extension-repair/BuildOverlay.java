@@ -2,6 +2,7 @@ package appletv.backend;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.util.jar.JarFile;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -22,6 +23,7 @@ public final class BuildOverlay {
         try (var upstream = new JarFile(arguments[0]); var converter = new JarFile(arguments[1])) {
             writeLoader(output, upstream);
             writeAndroidDateClasses(output, converter);
+            writeBrowserPlayer(output, upstream, Path.of(arguments[3]));
         }
     }
 
@@ -82,5 +84,30 @@ public final class BuildOverlay {
     private static void writeClass(Path path, byte[] data) throws Exception {
         Files.createDirectories(path.getParent());
         Files.write(path, data);
+    }
+
+    private static void writeBrowserPlayer(Path output, JarFile upstream, Path subtitleScript) throws Exception {
+        Path web = Files.createDirectories(output.resolve("webui"));
+        String app = readResource(upstream, "webui/app.js");
+        String hook = "\n}\n\nfunction statusText(s) {";
+        String withHook = replaceOnce(app, hook,
+            "\n  showSourceSubtitles(video, v.subtitleTracks, state.activeSource.id, headers, videoUrl);" + hook);
+        Files.writeString(web.resolve("app.js"), withHook + "\n" + Files.readString(subtitleScript));
+        String index = readResource(upstream, "webui/index.html");
+        Files.writeString(web.resolve("index.html"), replaceOnce(index, "src=\"/app.js\"", "src=\"/app.js?subtitles=1\""));
+    }
+
+    private static String readResource(JarFile upstream, String name) throws Exception {
+        try (var resource = upstream.getInputStream(upstream.getJarEntry(name))) {
+            return new String(resource.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+        }
+    }
+
+    private static String replaceOnce(String value, String before, String after) {
+        int start = value.indexOf(before);
+        if (start < 0 || start != value.lastIndexOf(before)) {
+            throw new IllegalArgumentException("Unexpected Miwayomi web player code at " + before);
+        }
+        return value.substring(0, start) + after + value.substring(start + before.length());
     }
 }

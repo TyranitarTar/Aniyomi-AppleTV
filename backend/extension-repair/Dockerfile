@@ -7,9 +7,10 @@ COPY --from=miwayomi /app/miwayomi-all.jar .
 # This release contains the headless converter without the desktop browser engine.
 ADD --checksum=sha256:45fd42052750e70663e19ad45669c9cd591df8c89acfcda9a0b15ddd07df57da https://github.com/kodjodevf/M-Extension-Server/releases/download/ios-runtime-v11/MExtensionServer-ios.jar /build/extension-converter.jar
 COPY *.java .
+COPY web-subtitles.js .
 RUN javac -cp miwayomi-all.jar -d builder BuildOverlay.java \
     && javac -cp miwayomi-all.jar -d classes ExtensionConverter.java MiwayomiLauncher.java \
-    && java -cp miwayomi-all.jar:builder appletv.backend.BuildOverlay miwayomi-all.jar extension-converter.jar classes \
+    && java -cp miwayomi-all.jar:builder appletv.backend.BuildOverlay miwayomi-all.jar extension-converter.jar classes web-subtitles.js \
     && jar --create --file extension-repair.jar -C classes .
 
 FROM miwayomi
