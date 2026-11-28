@@ -32,13 +32,7 @@ struct CatalogueView: View {
                             NavigationLink {
                                 AnimeDetailView(backend: backend, source: source, anime: show)
                             } label: {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    PosterView(url: backend.posterURL(for: show, source: source))
-                                    Text(show.title)
-                                        .font(.callout.weight(.semibold))
-                                        .lineLimit(2, reservesSpace: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
+                                AnimeCard(title: show.title, poster: backend.posterURL(for: show, source: source))
                             }
                             .buttonStyle(.card)
                             .accessibilityLabel(show.title)
@@ -96,15 +90,19 @@ struct CatalogueView: View {
     }
 }
 
-private struct AnimeDetailView: View {
+struct AnimeDetailView: View {
     let backend: Miwayomi
     let source: AnimeSource
     let anime: Anime
+    @EnvironmentObject private var library: LibraryStore
     @State private var detail: Anime?
     @State private var episodes: [Episode] = []
     @State private var loading = true
     @State private var errorMessage: String?
     @State private var revision = 0
+    @State private var favoriteError: String?
+
+    private var favoriteKey: AnimeFavorite.Key { .init(sourceId: source.id, url: anime.url) }
 
     var body: some View {
         ScrollView {
@@ -114,6 +112,7 @@ private struct AnimeDetailView: View {
                         .frame(width: 230)
                     VStack(alignment: .leading, spacing: 18) {
                         Text(detail?.title ?? anime.title).font(.title).accessibilityAddTraits(.isHeader)
+                        favoriteButton
                         if let summary = detail?.description ?? anime.description, !summary.isEmpty {
                             Text(summary).foregroundStyle(.secondary).lineLimit(8)
                         }
@@ -145,6 +144,30 @@ private struct AnimeDetailView: View {
             .padding(52)
         }
         .task(id: revision) { await load() }
+    }
+
+    private var favoriteButton: some View {
+        let saved = library.contains(favoriteKey)
+        return VStack(alignment: .leading, spacing: 12) {
+            Button(saved ? "Remove Favorite" : "Add to Favorites", systemImage: saved ? "heart.fill" : "heart") {
+                favoriteError = nil
+                let entry = Anime(url: anime.url, title: detail?.title ?? anime.title,
+                                  description: nil, thumbnailURL: detail?.thumbnailURL ?? anime.thumbnailURL)
+                Task {
+                    do { try await library.toggle(entry, source: source) }
+                    catch { favoriteError = error.localizedDescription }
+                }
+            }
+            .disabled(!library.hasLoaded || library.pending.contains(favoriteKey))
+
+            if let error = favoriteError ?? library.loadError {
+                Text(error).foregroundStyle(.secondary)
+                if !library.hasLoaded {
+                    Button("Retry Favorites") { Task { await library.reload() } }
+                        .disabled(library.isLoading)
+                }
+            }
+        }
     }
 
     private func load() async {
@@ -227,6 +250,25 @@ private struct EpisodeView: View {
             errorMessage = error.localizedDescription
         }
         loading = false
+    }
+}
+
+struct AnimeCard: View {
+    let title: String
+    let poster: URL?
+    var sourceName: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PosterView(url: poster)
+            Text(title)
+                .font(.callout.weight(.semibold))
+                .lineLimit(2, reservesSpace: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let sourceName {
+                Text(sourceName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
     }
 }
 

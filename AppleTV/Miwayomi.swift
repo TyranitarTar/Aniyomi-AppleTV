@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct AnimeSource: Decodable, Identifiable {
     let id: String
@@ -42,6 +45,22 @@ struct AnimePage: Decodable {
     let hasNextPage: Bool
 }
 
+struct AnimeFavorite: Decodable, Identifiable {
+    let sourceId: String
+    let url: String
+    let title: String
+    let thumbnailUrl: String?
+    let type: String
+
+    var id: Key { Key(sourceId: sourceId, url: url) }
+    var anime: Anime { Anime(url: url, title: title, description: nil, thumbnailURL: thumbnailUrl) }
+
+    struct Key: Hashable {
+        let sourceId: String
+        let url: String
+    }
+}
+
 struct Playback: Identifiable {
     let id = UUID()
     let title: String
@@ -53,7 +72,7 @@ struct Playback: Identifiable {
     )
 }
 
-struct Miwayomi {
+struct Miwayomi: Equatable {
     private let baseURL: URL
 
     init(address: String) throws {
@@ -71,6 +90,9 @@ struct Miwayomi {
         while parts.path.hasSuffix("/") {
             parts.path.removeLast()
         }
+        if parts.path.hasSuffix("/index.html") {
+            parts.path.removeLast("/index.html".count)
+        }
         if !parts.path.hasSuffix("/api/v1") {
             parts.path += "/api/v1"
         }
@@ -79,8 +101,35 @@ struct Miwayomi {
     }
 
     func sources() async throws -> [AnimeSource] {
-        let result: SourceList = try await get(["sources"])
+        let result: SourceList = try await get(["sources"], timeout: 12)
         return result.anime.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func favorites() async throws -> [AnimeFavorite] {
+        let result: [AnimeFavorite] = try await get(["favorites"], timeout: 12)
+        return result.filter { $0.type == "anime" }
+    }
+
+    func addFavorite(_ anime: Anime, source: AnimeSource) async throws -> AnimeFavorite {
+        var request = URLRequest(url: endpoint(["favorites"], []), timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(FavoriteInput(
+            sourceId: source.id, url: anime.url, title: anime.title, thumbnailUrl: anime.thumbnailURL
+        ))
+        let result: FavoriteResult = try await send(request)
+        guard result.ok, let favorite = result.favorite else { throw BackendError.invalidResponse }
+        return favorite
+    }
+
+    func removeFavorite(_ key: AnimeFavorite.Key) async throws {
+        let url = endpoint(["favorites"], [
+            URLQueryItem(name: "sourceId", value: key.sourceId), URLQueryItem(name: "url", value: key.url)
+        ])
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.httpMethod = "DELETE"
+        let result: FavoriteResult = try await send(request)
+        guard result.ok else { throw BackendError.invalidResponse }
     }
 
     func catalogue(source: AnimeSource, query: String, page: Int) async throws -> AnimePage {
@@ -135,11 +184,15 @@ struct Miwayomi {
     }
 
     func posterURL(for anime: Anime, source: AnimeSource) -> URL? {
+        posterURL(for: anime, sourceID: source.id)
+    }
+
+    func posterURL(for anime: Anime, sourceID: String) -> URL? {
         guard let value = anime.thumbnailURL, let url = URL(string: value),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               url.host != nil else { return nil }
         return endpoint(["proxy"], [
-            URLQueryItem(name: "url", value: value), URLQueryItem(name: "sourceId", value: source.id)
+            URLQueryItem(name: "url", value: value), URLQueryItem(name: "sourceId", value: sourceID)
         ])
     }
 
@@ -153,8 +206,12 @@ struct Miwayomi {
         return components.url!
     }
 
-    private func get<T: Decodable>(_ path: [String], _ query: [URLQueryItem] = []) async throws -> T {
-        var request = URLRequest(url: endpoint(path, query), timeoutInterval: 45)
+    private func get<T: Decodable>(_ path: [String], _ query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> T {
+        try await send(URLRequest(url: endpoint(path, query), timeoutInterval: timeout))
+    }
+
+    private func send<T: Decodable>(_ original: URLRequest) async throws -> T {
+        var request = original
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw BackendError.invalidResponse }
@@ -173,6 +230,17 @@ struct Miwayomi {
     private struct EpisodeList: Decodable { let episodes: [Episode] }
     private struct VideoList: Decodable { let videos: [Stream] }
     private struct ErrorBody: Decodable { let error: String }
+    private struct FavoriteResult: Decodable {
+        let ok: Bool
+        let favorite: AnimeFavorite?
+    }
+    private struct FavoriteInput: Encodable {
+        let sourceId: String
+        let url: String
+        let title: String
+        let thumbnailUrl: String?
+        let type = "anime"
+    }
 }
 
 enum BackendError: LocalizedError {
@@ -188,6 +256,18 @@ enum BackendError: LocalizedError {
             return "The server returned an unexpected response. Check that the address points to Miwayomi."
         case let .http(status, message):
             return message.map { "Miwayomi returned \(status). \($0)" } ?? "Miwayomi returned HTTP \(status)."
+        }
+    }
+
+    static func connectionMessage(_ error: Error, address: String) -> String {
+        guard let error = error as? URLError else { return error.localizedDescription }
+        switch error.code {
+        case .appTransportSecurityRequiresSecureConnection:
+            return "Apple TV blocked the HTTP connection to \(address)."
+        case .timedOut, .cannotConnectToHost, .cannotFindHost, .notConnectedToInternet:
+            return "Couldn’t reach \(address). Check that Miwayomi is running and reachable from your home network. (\(error.code.rawValue))"
+        default:
+            return "\(error.localizedDescription) (\(error.code.rawValue))"
         }
     }
 }

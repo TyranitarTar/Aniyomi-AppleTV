@@ -13,154 +13,203 @@ struct AnimeTVApp: App {
 
 struct HomeView: View {
     @AppStorage("backendAddress") private var address = ""
+    @StateObject private var library = LibraryStore()
     @State private var sources: [AnimeSource] = []
     @State private var sourceError: String?
     @State private var loading = false
+    @State private var sourceRequest: UUID?
     @State private var refresh = 0
-    @State private var showingSettings = false
+    @State private var tab = Section.browse
     @State private var playback: Playback?
 
+    private var backend: Miwayomi? {
+        address.isEmpty ? nil : try? Miwayomi(address: address)
+    }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 44) {
-                    VStack(alignment: .leading, spacing: 22) {
-                        Text("Anime TV")
-                            .font(.system(size: 72, weight: .bold))
-                            .accessibilityAddTraits(.isHeader)
+        TabView(selection: $tab) {
+            NavigationStack {
+                LibraryView(sources: sources, backend: backend, openBrowse: { tab = .browse },
+                            openSettings: { tab = .settings })
+            }
+            .tabItem { Label("Library", systemImage: "heart") }
+            .tag(Section.library)
 
-                        HStack(spacing: 24) {
-                            Button {
-                                playback = .demo
-                            } label: {
-                                Label("Play HLS Demo", systemImage: "play.fill")
-                            }
-                            .buttonStyle(.borderedProminent)
+            NavigationStack { browse }
+                .tabItem { Label("Browse", systemImage: "rectangle.grid.2x2") }
+                .tag(Section.browse)
 
-                            Button {
-                                showingSettings = true
-                            } label: {
-                                Label("Backend Settings", systemImage: "gearshape")
-                            }
-                        }
-                    }
-
-                    if !address.isEmpty {
-                        sourceSection
-                    }
+            NavigationStack {
+                BackendSettingsView(savedAddress: address, connected: acceptConnection) {
+                    playback = .demo
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 72)
-                .padding(.vertical, 42)
             }
-            .background {
-                LinearGradient(colors: [Color(red: 0.10, green: 0.20, blue: 0.23), .black],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .ignoresSafeArea()
-            }
+            .tabItem { Label("Settings", systemImage: "gearshape") }
+            .tag(Section.settings)
         }
-        .task(id: SourceRequest(address: address, refresh: refresh)) {
+        .environmentObject(library)
+        .task(id: refresh) {
+            library.configure(backend)
             await loadSources()
-        }
-        .sheet(isPresented: $showingSettings) {
-            BackendSettingsView(address: address) { value in
-                address = value
-                refresh += 1
-            }
+            await library.reload()
         }
         .fullScreenCover(item: $playback) { video in
             PlaybackView(video: video)
         }
     }
 
-    private var sourceSection: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 32) {
-                Text("Anime Sources").font(.title2).accessibilityAddTraits(.isHeader)
-                Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
-                    .disabled(loading)
-            }
+    private var browse: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 34) {
+                HStack(spacing: 32) {
+                    Text("Anime Sources").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    if !address.isEmpty {
+                        Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
+                            .disabled(loading)
+                    }
+                }
 
-            if loading {
-                ProgressView("Connecting to Miwayomi…")
-            } else if let sourceError {
-                Text(sourceError).foregroundStyle(.secondary)
-            } else if sources.isEmpty {
-                Text("Install an anime extension in Miwayomi’s web interface, then refresh here.")
-                    .foregroundStyle(.secondary)
-            } else if let backend = try? Miwayomi(address: address) {
-                ForEach(sources) { source in
-                    NavigationLink {
-                        CatalogueView(backend: backend, source: source)
-                    } label: {
-                        HStack {
-                            Text(source.name)
-                            Spacer()
-                            Text(source.lang.uppercased()).foregroundStyle(.secondary)
+                if address.isEmpty {
+                    Text("Connect to Miwayomi to browse your anime extensions.")
+                        .foregroundStyle(.secondary)
+                    Button("Connect Backend", systemImage: "network") { tab = .settings }
+                        .buttonStyle(.borderedProminent)
+                } else if loading {
+                    ProgressView("Loading anime sources…")
+                } else if let sourceError {
+                    Text(sourceError).foregroundStyle(.secondary)
+                    Button("Backend Settings", systemImage: "gearshape") { tab = .settings }
+                } else if sources.isEmpty {
+                    Text("Install an anime extension in Miwayomi’s web interface, then refresh.")
+                        .foregroundStyle(.secondary)
+                } else if let backend {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 30)], spacing: 30) {
+                        ForEach(sources) { source in
+                            NavigationLink {
+                                CatalogueView(backend: backend, source: source)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 15) {
+                                    Image(systemName: "play.rectangle.fill")
+                                        .foregroundStyle(.mint)
+                                    Text(source.name).font(.title3.bold()).lineLimit(2, reservesSpace: true)
+                                    Text(source.lang.uppercased()).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(28)
+                                .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 18))
+                            }
+                            .buttonStyle(.card)
                         }
-                        .frame(maxWidth: 900)
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(56)
         }
-        .focusSection()
+        .background {
+            LinearGradient(colors: [Color(red: 0.08, green: 0.17, blue: 0.20), .black],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+        }
+    }
+
+    private func acceptConnection(_ value: String, _ loaded: [AnimeSource]) {
+        sourceRequest = nil
+        address = value
+        sources = loaded
+        loading = false
+        sourceError = nil
+        library.configure(backend)
+        Task { await library.reload() }
+        tab = .browse
     }
 
     private func loadSources() async {
-        sources = []
+        let requestedAddress = address
+        guard !requestedAddress.isEmpty else { return }
+        let request = UUID()
+        sourceRequest = request
         sourceError = nil
-        loading = !address.isEmpty
-        guard !address.isEmpty else { return }
-
+        loading = true
+        defer {
+            if sourceRequest == request { loading = false }
+        }
         do {
-            let loaded = try await Miwayomi(address: address).sources()
-            try Task.checkCancellation()
+            let loaded = try await Miwayomi(address: requestedAddress).sources()
+            guard sourceRequest == request && !Task.isCancelled else { return }
             sources = loaded
         } catch {
-            guard !Task.isCancelled else { return }
-            sourceError = error.localizedDescription
+            guard sourceRequest == request && !Task.isCancelled else { return }
+            sourceError = BackendError.connectionMessage(error, address: requestedAddress)
         }
-        loading = false
     }
 
-    private struct SourceRequest: Equatable {
-        let address: String
-        let refresh: Int
-    }
+    private enum Section: Hashable { case library, browse, settings }
 }
 
 private struct BackendSettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var address: String
-    let save: (String) -> Void
+    let savedAddress: String
+    let connected: (String, [AnimeSource]) -> Void
+    let playDemo: () -> Void
+    @State private var address = ""
     @State private var errorMessage: String?
+    @State private var connectionTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text("Backend Settings").font(.title)
-            Text("Use the address of Miwayomi on your network.").foregroundStyle(.secondary)
-            TextField("http://192.168.1.10:4567", text: $address)
-                .accessibilityLabel("Miwayomi URL")
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 25) {
+                Text("Backend Settings").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text("Enter the address of the PC running Miwayomi.").foregroundStyle(.secondary)
+                TextField("http://192.168.1.10:4567", text: $address)
+                    .accessibilityLabel("Miwayomi URL")
+                    .disabled(connectionTask != nil)
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.secondary)
+                }
+                if connectionTask != nil {
+                    ProgressView("Checking the connection…")
+                }
+                HStack(spacing: 24) {
+                    Button("Save & Connect", action: connect)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(connectionTask != nil)
+                    if !savedAddress.isEmpty {
+                        Button("Remove Backend", role: .destructive) { connected("", []) }
+                            .disabled(connectionTask != nil)
+                    }
+                }
+                Button("Play HLS Demo", systemImage: "play.fill", action: playDemo)
             }
-            HStack(spacing: 24) {
-                Button("Save", action: saveAddress).buttonStyle(.borderedProminent)
-                Button("Cancel") { dismiss() }
-            }
+            .frame(maxWidth: 1150, alignment: .leading)
+            .padding(56)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(72)
-        .frame(maxWidth: 1100)
+        .onAppear { address = savedAddress }
+        .onDisappear {
+            connectionTask?.cancel()
+            connectionTask = nil
+        }
     }
 
-    private func saveAddress() {
+    private func connect() {
         let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            if !value.isEmpty { _ = try Miwayomi(address: value) }
-            save(value)
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
+        errorMessage = nil
+        guard !value.isEmpty else {
+            errorMessage = BackendError.invalidAddress.localizedDescription
+            return
+        }
+
+        connectionTask = Task {
+            do {
+                let sources = try await Miwayomi(address: value).sources()
+                guard !Task.isCancelled else { return }
+                connectionTask = nil
+                connected(value, sources)
+            } catch {
+                guard !Task.isCancelled else { return }
+                connectionTask = nil
+                errorMessage = BackendError.connectionMessage(error, address: value)
+            }
         }
     }
 }

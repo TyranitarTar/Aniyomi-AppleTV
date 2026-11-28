@@ -10,6 +10,7 @@
 		A10000000000000000000002 /* CatalogueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* CatalogueView.swift */; };
 		A10000000000000000000003 /* Miwayomi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* Miwayomi.swift */; };
 		A10000000000000000000004 /* PlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* PlaybackView.swift */; };
+		A10000000000000000000005 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* LibraryView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -19,6 +20,7 @@
 		A20000000000000000000004 /* PlaybackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackView.swift; sourceTree = "<group>"; };
 		A20000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000006 /* AppleTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AppleTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000007 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -44,6 +46,7 @@
 				A20000000000000000000003 /* Miwayomi.swift */,
 				A20000000000000000000004 /* PlaybackView.swift */,
 				A20000000000000000000005 /* Info.plist */,
+				A20000000000000000000007 /* LibraryView.swift */,
 			);
 			path = AppleTV;
 			sourceTree = "<group>";
@@ -113,6 +116,7 @@
 				A10000000000000000000002 /* CatalogueView.swift in Sources */,
 				A10000000000000000000003 /* Miwayomi.swift in Sources */,
 				A10000000000000000000004 /* PlaybackView.swift in Sources */,
+				A10000000000000000000005 /* LibraryView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

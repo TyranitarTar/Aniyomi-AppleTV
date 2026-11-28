@@ -6,7 +6,7 @@ Anime TV is a native tvOS 17+ client for a self-hosted [Miwayomi](https://github
 
 1. Open the **Build tvOS IPA** GitHub Actions run and download the **AnimeTV-tvOS** artifact.
 2. Extract `AnimeTV-tvOS.ipa` from the artifact ZIP and upload it in ATVLoadly using your existing signing setup.
-3. Launch **Anime TV**, play **Play HLS Demo**, and confirm that the Siri Remote can select 2×, pause, and resume.
+3. Launch **Anime TV**, open **Settings → Play HLS Demo**, and confirm that the Siri Remote can select 2×, pause, and resume.
 
 The runner builds an arm64 device app using the `appletvos` SDK. ATVLoadly handles device signing and provisioning.
 
@@ -19,7 +19,9 @@ $env:MIWAYOMI_LAN_IP = '192.168.1.10'
 docker compose up -d
 ```
 
-Open `http://192.168.1.10:4567` on the PC, substituting your address. Install and configure an anime extension through Miwayomi’s web interface. In Anime TV, open **Backend Settings**, save the same URL, and select an installed anime source. The catalogue supports Popular, Search, title details, episode lists, and stream selection.
+Open `http://192.168.1.10:4567` on the PC, substituting your address. Install and configure an anime extension through Miwayomi’s web interface. In Anime TV, open **Settings**, enter the same URL, and choose **Save & Connect**. The app checks the connection before opening **Browse**. Select a source to browse, search, or choose an episode.
+
+On a show’s detail screen, use **Add to Favorites**. The **Library** tab loads saved anime from the connected Miwayomi server, including anime favorited in its browser interface.
 
 The Compose service persists extensions and preferences in its `data` volume. Its gateway keeps rewritten HLS playlist and segment links on the same origin. The app passes stream headers and the source ID to Miwayomi, which makes upstream requests and handles byte ranges. AVPlayer handles compatible HLS and direct files. A source’s availability and stream formats determine whether each episode can play.
 
