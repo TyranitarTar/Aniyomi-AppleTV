@@ -54,7 +54,7 @@ struct HomeView: View {
             await library.reload()
         }
         .fullScreenCover(item: $playback) { video in
-            PlaybackView(video: video)
+            PlaybackView(videos: [video]) { playback = nil }
         }
     }
 

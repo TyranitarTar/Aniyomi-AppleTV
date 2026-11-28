@@ -41,6 +41,14 @@ struct Stream: Decodable, Hashable {
     let headers: [String: String]?
     let subtitleTracks: [SourceSubtitleTrack]?
 
+    var displayTitle: String {
+        let title = videoTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let height = qualityHeight
+        if height == 0 { return title.isEmpty ? "Stream" : title }
+        if title.isEmpty { return "\(height)p" }
+        return Self.labelHeight(title) == nil ? "\(title) · \(height)p" : title
+    }
+
     static func highestQualityFirst(_ streams: [Stream]) -> [Stream] {
         streams.enumerated().map { (index: $0.offset, stream: $0.element, height: $0.element.qualityHeight) }
             .sorted { lhs, rhs in
@@ -56,10 +64,13 @@ struct Stream: Decodable, Hashable {
 
     private var qualityHeight: Int {
         if let resolution, resolution > 0 { return resolution }
-        if let match = videoTitle.range(of: #"(?i)(?<!\d)\d{3,4}p\b"#, options: .regularExpression),
-           let height = Int(videoTitle[match].dropLast()) { return height }
-        if videoTitle.range(of: #"(?i)\b(4k|uhd)\b"#, options: .regularExpression) != nil { return 2160 }
-        return 0
+        return Self.labelHeight(videoTitle) ?? 0
+    }
+
+    private static func labelHeight(_ title: String) -> Int? {
+        if let match = title.range(of: #"(?i)(?<!\d)\d{3,4}p\b"#, options: .regularExpression),
+           let height = Int(title[match].dropLast()) { return height }
+        return title.range(of: #"(?i)\b(4k|uhd)\b"#, options: .regularExpression) == nil ? nil : 2160
     }
 }
 
@@ -98,6 +109,8 @@ struct Playback: Identifiable {
     let id = UUID()
     let title: String
     let url: URL
+    var streamTitle = "Stream"
+    var summary: String?
     var subtitles: [PlaybackSubtitleTrack] = []
 
     static let demo = Playback(
@@ -242,7 +255,8 @@ struct Miwayomi: Equatable {
             return PlaybackSubtitleTrack(title: name.isEmpty ? "Track \(index + 1)" : name,
                                          url: endpoint(["proxy"], parameters(url.absoluteString)))
         }
-        return Playback(title: episode.name, url: endpoint(route, parameters(stream.videoUrl)), subtitles: subtitles)
+        return Playback(title: episode.name, url: endpoint(route, parameters(stream.videoUrl)),
+                        streamTitle: stream.displayTitle, summary: episode.summary, subtitles: subtitles)
     }
 
     func posterURL(for anime: Anime, source: AnimeSource) -> URL? {

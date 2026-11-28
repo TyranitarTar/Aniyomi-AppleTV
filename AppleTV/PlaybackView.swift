@@ -4,109 +4,230 @@ import SwiftUI
 import UIKit
 
 struct PlaybackView: View {
-    let video: Playback
-    @Environment(\.dismiss) private var dismiss
+    let videos: [Playback]
+    let close: () -> Void
+    @State private var selectedStream = 0
+    @State private var revision = 0
     @State private var failure: String?
+    @FocusState private var recoveryFocused: Bool
 
     var body: some View {
         ZStack {
-            NativePlayer(video: video, failure: $failure, close: { dismiss() })
+            NativePlayer(videos: videos, selectedStream: $selectedStream, revision: revision,
+                         failure: $failure, close: close)
                 .ignoresSafeArea()
 
             if let failure {
                 VStack(spacing: 28) {
                     Text("Playback unavailable").font(.title)
                     Text(failure).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("Close") { dismiss() }
-                        .buttonStyle(.borderedProminent)
-                        .focused($failureFocused)
+                    HStack(spacing: 24) {
+                        if videos.count > 1 {
+                            Button("Try Another Stream") {
+                                self.failure = nil
+                                selectedStream = (selectedStream + 1) % videos.count
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .focused($recoveryFocused)
+                            Button("Retry", action: retry)
+                        } else {
+                            Button("Retry", action: retry)
+                                .buttonStyle(.borderedProminent)
+                                .focused($recoveryFocused)
+                        }
+                        Button("Close", action: close)
+                    }
                 }
                 .padding(56)
                 .frame(maxWidth: 1000)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
                 .focusSection()
-                .onAppear { failureFocused = true }
-                .onExitCommand { dismiss() }
+                .onAppear { recoveryFocused = true }
             }
         }
         .background(.black)
+        .onExitCommand(perform: close)
     }
 
-    @FocusState private var failureFocused: Bool
+    private func retry() {
+        failure = nil
+        revision += 1
+    }
 }
 
 private struct NativePlayer: UIViewControllerRepresentable {
-    let video: Playback
+    let videos: [Playback]
+    @Binding var selectedStream: Int
+    let revision: Int
     @Binding var failure: String?
     let close: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(close: close) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(videos: videos, selection: $selectedStream, failure: $failure, close: close)
+    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let item = AVPlayerItem(url: video.url)
-        let title = AVMutableMetadataItem()
-        title.identifier = .commonIdentifierTitle
-        title.value = video.title as NSString
-        item.externalMetadata = [title]
-
         let controller = AVPlayerViewController()
-        let player = AVPlayer(playerItem: item)
-        controller.player = player
-        controller.delegate = context.coordinator
-        controller.speeds = PlaybackSpeedPreference.rates.map { rate in
-            let label = rate.formatted(.number.precision(.fractionLength(0...2)))
-            return AVPlaybackSpeed(rate: rate, localizedName: "\(label)×")
-        }
-        player.defaultRate = PlaybackSpeedPreference.restore()
-        context.coordinator.speed = player.observe(\.defaultRate, options: [.new]) { _, change in
-            if let rate = change.newValue { PlaybackSpeedPreference.remember(rate) }
-        }
-        if video.subtitles.isEmpty {
-            context.coordinator.embeddedSubtitles = Task { await selectEmbeddedSubtitles(in: item) }
-        } else {
-            context.coordinator.captions = PlayerSubtitles(controller: controller, player: player, tracks: video.subtitles)
-        }
-
-        let failure = $failure
-        context.coordinator.status = item.observe(\.status, options: [.initial, .new]) { item, _ in
-            guard item.status == .failed else { return }
-            let reason = item.error?.localizedDescription ?? "The video could not be loaded."
-            Task { @MainActor in failure.wrappedValue = reason }
-        }
-        context.coordinator.stall = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
-        ) { notification in
-            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-            let reason = error?.localizedDescription ?? "The stream stopped before playback finished."
-            Task { @MainActor in failure.wrappedValue = reason }
-        }
-        player.play()
+        context.coordinator.configure(controller)
+        context.coordinator.loadStream(selectedStream, revision: revision)
         return controller
     }
 
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {}
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        context.coordinator.loadStream(selectedStream, revision: revision)
+    }
 
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
-        if let rate = controller.player?.defaultRate { PlaybackSpeedPreference.remember(rate) }
-        coordinator.speed?.invalidate()
-        coordinator.captions?.stop()
-        coordinator.embeddedSubtitles?.cancel()
-        coordinator.status?.invalidate()
-        if let stall = coordinator.stall { NotificationCenter.default.removeObserver(stall) }
-        controller.player?.pause()
+        coordinator.stop()
+        controller.delegate = nil
         controller.player = nil
     }
 
+    @MainActor
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
-        let close: () -> Void
-        var status: NSKeyValueObservation?
-        var speed: NSKeyValueObservation?
-        var stall: NSObjectProtocol?
-        var captions: PlayerSubtitles?
-        var embeddedSubtitles: Task<Void, Never>?
+        private let videos: [Playback]
+        private let selection: Binding<Int>
+        private let failure: Binding<String?>
+        private let close: () -> Void
+        private let player = AVPlayer()
+        private weak var controller: AVPlayerViewController?
+        private var status: NSKeyValueObservation?
+        private var speed: NSKeyValueObservation?
+        private var stall: NSObjectProtocol?
+        private var captions: PlayerSubtitles?
+        private var streamIndex: Int?
+        private var revision = 0
+        private var failed = false
+        private var restoringPosition = false
+        private var resume: (time: CMTime, playing: Bool)?
 
-        init(close: @escaping () -> Void) {
+        init(videos: [Playback], selection: Binding<Int>, failure: Binding<String?>, close: @escaping () -> Void) {
+            self.videos = videos
+            self.selection = selection
+            self.failure = failure
             self.close = close
+        }
+
+        func configure(_ controller: AVPlayerViewController) {
+            self.controller = controller
+            controller.player = player
+            controller.delegate = self
+            controller.speeds = PlaybackSpeedPreference.rates.map { rate in
+                let label = rate.formatted(.number.precision(.fractionLength(0...2)))
+                return AVPlaybackSpeed(rate: rate, localizedName: "\(label)×")
+            }
+            player.defaultRate = PlaybackSpeedPreference.restore()
+            speed = player.observe(\.defaultRate, options: [.new]) { _, change in
+                if let rate = change.newValue { PlaybackSpeedPreference.remember(rate) }
+            }
+            captions = PlayerSubtitles(controller: controller, player: player) { [weak self] in
+                self?.updateMenus()
+            }
+        }
+
+        func loadStream(_ index: Int, revision: Int) {
+            guard videos.indices.contains(index), streamIndex != index || self.revision != revision else { return }
+            let video = videos[index]
+            let position = resume?.time ?? player.currentTime()
+            let shouldPlay = resume?.playing ?? (streamIndex == nil || failed || player.timeControlStatus != .paused)
+            if position.seconds.isFinite, position.seconds > 0 { resume = (position, shouldPlay) }
+            streamIndex = index
+            self.revision = revision
+            failed = false
+            restoringPosition = false
+
+            stopObservingItem()
+            player.pause()
+            let item = AVPlayerItem(url: video.url)
+            let title = AVMutableMetadataItem()
+            title.identifier = .commonIdentifierTitle
+            title.value = video.title as NSString
+            title.extendedLanguageTag = "und"
+            var metadata: [AVMetadataItem] = [title]
+            if let summary = video.summary, !summary.isEmpty {
+                let description = AVMutableMetadataItem()
+                description.identifier = .commonIdentifierDescription
+                description.value = summary as NSString
+                description.extendedLanguageTag = "und"
+                metadata.append(description)
+            }
+            item.externalMetadata = metadata
+            player.replaceCurrentItem(with: item)
+            captions?.setTracks(video.subtitles)
+
+            status = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+                let status = item.status
+                Task { @MainActor in self?.updateStatus(status, for: item) }
+            }
+            stall = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+            ) { [weak self] notification in
+                let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                let reason = error?.localizedDescription ?? "The stream stopped before playback finished."
+                Task { @MainActor in self?.reportFailure(reason, for: item) }
+            }
+            if resume == nil, shouldPlay { player.play() }
+        }
+
+        func stop() {
+            PlaybackSpeedPreference.remember(player.defaultRate)
+            speed?.invalidate()
+            stopObservingItem()
+            captions?.stop()
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
+
+        private func stopObservingItem() {
+            status?.invalidate()
+            if let stall { NotificationCenter.default.removeObserver(stall) }
+            stall = nil
+        }
+
+        private func updateStatus(_ status: AVPlayerItem.Status, for item: AVPlayerItem) {
+            guard player.currentItem === item else { return }
+            if status == .failed {
+                reportFailure(item.error?.localizedDescription ?? "The video could not be loaded.", for: item)
+            } else if status == .readyToPlay, !failed, !restoringPosition, let resume {
+                restoringPosition = true
+                player.seek(to: resume.time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, player.currentItem === item, !failed else { return }
+                        self.resume = nil
+                        if resume.playing { player.play() }
+                    }
+                }
+            }
+        }
+
+        private func reportFailure(_ reason: String, for item: AVPlayerItem) {
+            guard player.currentItem === item, streamIndex == selection.wrappedValue, !failed else { return }
+            failed = true
+            player.pause()
+            failure.wrappedValue = reason
+        }
+
+        private func updateMenus() {
+            var menus: [UIMenuElement] = []
+            if videos.count > 1 {
+                let labels = Dictionary(grouping: videos.indices, by: { videos[$0].streamTitle })
+                let options = videos.indices.map { index in
+                    let name = videos[index].streamTitle
+                    let duplicate = (labels[name]?.count ?? 0) > 1
+                    let title = duplicate ? "\(name) · Stream \(index + 1)" : name
+                    return UIAction(title: title, state: streamIndex == index ? .on : .off) { [weak self] _ in
+                        Task { @MainActor in
+                            guard let self, selection.wrappedValue != index else { return }
+                            failure.wrappedValue = nil
+                            selection.wrappedValue = index
+                        }
+                    }
+                }
+                menus.append(UIMenu(title: "Quality", image: UIImage(systemName: "film"),
+                                    options: .singleSelection, children: options))
+            }
+            if let menu = captions?.menu { menus.append(menu) }
+            controller?.transportBarCustomMenuItems = menus
         }
 
         func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
@@ -133,18 +254,26 @@ private func selectEmbeddedSubtitles(in item: AVPlayerItem) async {
 private final class PlayerSubtitles {
     private weak var controller: AVPlayerViewController?
     private let player: AVPlayer
-    private let tracks: [PlaybackSubtitleTrack]
+    private let menuChanged: () -> Void
+    private var tracks: [PlaybackSubtitleTrack] = []
     private let caption = UILabel()
     private let background = UIView()
     private var clock: Any?
     private var task: Task<Void, Never>?
     private var selected: Int?
     private var timeline: SubtitleTimeline?
+    private var preference = Preference.automatic
 
-    init(controller: AVPlayerViewController, player: AVPlayer, tracks: [PlaybackSubtitleTrack]) {
+    private enum Preference {
+        case automatic
+        case off
+        case track(String)
+    }
+
+    init(controller: AVPlayerViewController, player: AVPlayer, menuChanged: @escaping () -> Void) {
         self.controller = controller
         self.player = player
-        self.tracks = tracks
+        self.menuChanged = menuChanged
         controller.loadViewIfNeeded()
         if let overlay = controller.contentOverlayView {
             configureCaption(in: overlay)
@@ -152,7 +281,26 @@ private final class PlayerSubtitles {
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] _ in
             Task { @MainActor in self?.updateCaption() }
         }
-        load(SubtitleLanguagePreference.preferredOrder(for: tracks.map(\.title)), automatically: true)
+    }
+
+    func setTracks(_ tracks: [PlaybackSubtitleTrack]) {
+        self.tracks = tracks
+        var order = SubtitleLanguagePreference.preferredOrder(for: tracks.map(\.title))
+        switch preference {
+        case .automatic:
+            break
+        case .off:
+            order = []
+        case .track(let title):
+            if let index = tracks.firstIndex(where: { $0.title == title }) {
+                order.removeAll { $0 == index }
+                order.insert(index, at: 0)
+            }
+        }
+        load(order, automatically: true)
+        if tracks.isEmpty, let item = player.currentItem {
+            task = Task { await selectEmbeddedSubtitles(in: item) }
+        }
     }
 
     func stop() {
@@ -187,20 +335,30 @@ private final class PlayerSubtitles {
         ])
     }
 
-    private func updateMenu() {
+    var menu: UIMenu? {
+        guard !tracks.isEmpty else { return nil }
         let off = UIAction(title: "Off", state: selected == nil ? .on : .off) { [weak self] _ in
             Task { @MainActor in self?.select(nil) }
         }
         let options = tracks.enumerated().map { index, track in
             UIAction(title: track.title, state: selected == index ? .on : .off) { [weak self] _ in
-                Task { @MainActor in self?.select(index) }
+                Task { @MainActor in
+                    guard let self, let currentIndex = tracks.firstIndex(of: track) else { return }
+                    select(currentIndex)
+                }
             }
         }
-        controller?.transportBarCustomMenuItems = [UIMenu(title: "Source Subtitles", image: UIImage(systemName: "captions.bubble"),
-                                                         options: .singleSelection, children: [off] + options)]
+        return UIMenu(title: "Source Subtitles", image: UIImage(systemName: "captions.bubble"),
+                      options: .singleSelection, children: [off] + options)
     }
 
     private func select(_ index: Int?) {
+        if let index {
+            guard tracks.indices.contains(index) else { return }
+            preference = .track(tracks[index].title)
+        } else {
+            preference = .off
+        }
         load(index.map { [$0] } ?? [], automatically: false)
     }
 
@@ -209,7 +367,7 @@ private final class PlayerSubtitles {
         selected = candidates.first
         timeline = nil
         updateCaption()
-        updateMenu()
+        menuChanged()
         guard !candidates.isEmpty else { return }
         task = Task { [weak self] in
             guard let self else { return }
@@ -231,7 +389,7 @@ private final class PlayerSubtitles {
                     selected = index
                     timeline = cues
                     updateCaption()
-                    updateMenu()
+                    menuChanged()
                     return
                 } catch {
                     guard !Task.isCancelled else { return }
@@ -244,7 +402,7 @@ private final class PlayerSubtitles {
                 }
             }
             selected = nil
-            updateMenu()
+            menuChanged()
             if automatically, let item = player.currentItem {
                 await selectEmbeddedSubtitles(in: item)
             }

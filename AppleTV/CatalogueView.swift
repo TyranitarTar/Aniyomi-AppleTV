@@ -101,6 +101,9 @@ struct AnimeDetailView: View {
     @State private var errorMessage: String?
     @State private var revision = 0
     @State private var favoriteError: String?
+    @State private var playingEpisode: Episode?
+    @State private var openedEpisodeID: Episode.ID?
+    @FocusState private var focusedEpisodeID: Episode.ID?
 
     private var favoriteKey: AnimeFavorite.Key { .init(sourceId: source.id, url: anime.url) }
 
@@ -131,11 +134,13 @@ struct AnimeDetailView: View {
                 } else {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(episodes) { episode in
-                            NavigationLink {
-                                EpisodeView(backend: backend, source: source, episode: episode)
+                            Button {
+                                openedEpisodeID = episode.id
+                                playingEpisode = episode
                             } label: {
                                 Text(episode.name).frame(maxWidth: 1000, alignment: .leading)
                             }
+                            .focused($focusedEpisodeID, equals: episode.id)
                         }
                     }
                 }
@@ -143,7 +148,14 @@ struct AnimeDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(52)
         }
-        .task(id: revision) { await load() }
+        .task(id: revision) {
+            if episodes.isEmpty { await load() }
+        }
+        .fullScreenCover(item: $playingEpisode, onDismiss: { focusedEpisodeID = openedEpisodeID }) { episode in
+            EpisodePlaybackView(backend: backend, source: source, episode: episode) {
+                playingEpisode = nil
+            }
+        }
     }
 
     private var favoriteButton: some View {
@@ -190,71 +202,55 @@ struct AnimeDetailView: View {
     }
 }
 
-private struct EpisodeView: View {
+private struct EpisodePlaybackView: View {
     let backend: Miwayomi
     let source: AnimeSource
     let episode: Episode
-    @State private var streams: [Stream] = []
-    @State private var playback: Playback?
-    @State private var loading = true
+    let close: () -> Void
+    @State private var videos: [Playback] = []
     @State private var errorMessage: String?
     @State private var revision = 0
-    @State private var startedPlayback = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text(episode.name).font(.title).accessibilityAddTraits(.isHeader)
-                if let summary = episode.summary, !summary.isEmpty {
-                    Text(summary).foregroundStyle(.secondary)
-                }
-
-                if loading {
-                    ProgressView("Resolving streams…")
-                } else if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.secondary)
-                    Button("Retry") { revision += 1 }
-                } else if streams.isEmpty {
-                    Text("This source returned no compatible video streams for the episode.")
-                        .foregroundStyle(.secondary)
-                    Button("Retry") { revision += 1 }
-                } else {
-                    ForEach(streams, id: \.self) { stream in
-                        Button {
-                            playback = backend.playback(for: stream, episode: episode, source: source)
-                        } label: {
-                            let title = stream.videoTitle.isEmpty ? "Play episode" : stream.videoTitle
-                            Label(title, systemImage: "play.fill")
-                                .frame(maxWidth: 1000, alignment: .leading)
-                        }
+        Group {
+            if videos.isEmpty {
+                VStack(spacing: 28) {
+                    Text(episode.name).font(.title).accessibilityAddTraits(.isHeader)
+                    if let errorMessage {
+                        Text(errorMessage).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    } else {
+                        ProgressView("Resolving streams…")
+                    }
+                    HStack(spacing: 24) {
+                        if errorMessage != nil { Button("Retry") { revision += 1 } }
+                        Button("Close", action: close)
                     }
                 }
+                .padding(56)
+                .frame(maxWidth: 1050)
+                .onExitCommand(perform: close)
+            } else {
+                PlaybackView(videos: videos, close: close)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(52)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.black)
         .task(id: revision) { await load() }
-        .fullScreenCover(item: $playback) { video in
-            PlaybackView(video: video)
-        }
     }
 
     private func load() async {
-        loading = true
         errorMessage = nil
         do {
-            let result = try await backend.streams(for: episode, source: source)
+            let streams = try await backend.streams(for: episode, source: source)
             try Task.checkCancellation()
-            streams = Stream.highestQualityFirst(result)
-            if !startedPlayback, let best = streams.first {
-                startedPlayback = true
-                playback = backend.playback(for: best, episode: episode, source: source)
+            videos = Stream.highestQualityFirst(streams).map {
+                backend.playback(for: $0, episode: episode, source: source)
             }
+            if videos.isEmpty { errorMessage = "This source returned no compatible video streams for the episode." }
         } catch {
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
-        loading = false
     }
 }
 
