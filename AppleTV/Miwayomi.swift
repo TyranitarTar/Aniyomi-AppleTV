@@ -36,9 +36,31 @@ struct Stream: Decodable, Hashable {
     let videoUrl: String
     let videoTitle: String
     let resolution: Int?
+    let bitrate: Int?
     let preferred: Bool
     let headers: [String: String]?
     let subtitleTracks: [SourceSubtitleTrack]?
+
+    static func highestQualityFirst(_ streams: [Stream]) -> [Stream] {
+        streams.enumerated().map { (index: $0.offset, stream: $0.element, height: $0.element.qualityHeight) }
+            .sorted { lhs, rhs in
+                if lhs.height != rhs.height { return lhs.height > rhs.height }
+                let lhsBitrate = lhs.stream.bitrate ?? 0
+                let rhsBitrate = rhs.stream.bitrate ?? 0
+                if lhsBitrate != rhsBitrate { return lhsBitrate > rhsBitrate }
+                if lhs.stream.preferred != rhs.stream.preferred { return lhs.stream.preferred }
+                return lhs.index < rhs.index
+            }
+            .map(\.stream)
+    }
+
+    private var qualityHeight: Int {
+        if let resolution, resolution > 0 { return resolution }
+        if let match = videoTitle.range(of: #"(?i)(?<!\d)\d{3,4}p\b"#, options: .regularExpression),
+           let height = Int(videoTitle[match].dropLast()) { return height }
+        if videoTitle.range(of: #"(?i)\b(4k|uhd)\b"#, options: .regularExpression) != nil { return 2160 }
+        return 0
+    }
 }
 
 struct SourceSubtitleTrack: Decodable, Hashable {
@@ -82,6 +104,21 @@ struct Playback: Identifiable {
         title: "Apple HLS Demo",
         url: URL(string: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8")!
     )
+}
+
+enum PlaybackSpeedPreference {
+    static let rates: [Float] = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3]
+    private static let key = "playbackSpeed"
+
+    static func restore(from defaults: UserDefaults = .standard) -> Float {
+        let rate = defaults.float(forKey: key)
+        return rates.contains(rate) ? rate : 1
+    }
+
+    static func remember(_ rate: Float, in defaults: UserDefaults = .standard) {
+        guard rates.contains(rate), defaults.float(forKey: key) != rate else { return }
+        defaults.set(rate, forKey: key)
+    }
 }
 
 struct Miwayomi: Equatable {

@@ -1,6 +1,6 @@
 # Aniyomi-AppleTV
 
-Anime TV is a native tvOS 17+ client for a self-hosted [Miwayomi](https://github.com/SeoMavares/miwayomi) backend. The built-in Apple HLS demo works without a backend. Select the speed control in the native player’s transport bar to choose 1× through 2×.
+Anime TV is a native tvOS 17+ client for a self-hosted [Miwayomi](https://github.com/SeoMavares/miwayomi) backend. The built-in Apple HLS demo works without a backend. The native player offers 1× through 3× in 0.25× steps and remembers the last speed you select. Speeds above 2× depend on stream support.
 
 ## Install on Apple TV
 
@@ -27,7 +27,7 @@ On a show’s detail screen, use **Add to Favorites**. The **Library** tab loads
 
 The Compose service persists extensions and preferences in its `data` volume. Its gateway keeps rewritten HLS playlist and segment links on the same origin. The app passes stream headers and the source ID to Miwayomi, which makes upstream requests and handles byte ranges. AVPlayer handles compatible HLS and direct files. A source’s availability and stream formats determine whether each episode can play.
 
-On Apple TV, open **Source Subtitles** in the playback controls and choose a track. WebVTT, SRT, and ASS dialogue text are supported. ASS typography, positioning, and animation are omitted. The Docker gateway presents compatible static H.264/AAC DASH streams, such as AnimeOnsen, as HLS without transcoding. It also serves MP4 streams with the length and range headers that AVPlayer needs for seeking.
+Opening an episode starts the highest quality reported by the source. Press Back to return to the list of available streams. Subtitles turn on automatically when available, with a preference for full dialogue in the device language, then English. Use **Source Subtitles** in the playback controls to choose another external track or turn it off. WebVTT, SRT, and ASS dialogue text are supported. ASS typography, positioning, and animation are omitted. The Docker gateway presents compatible static H.264/AAC DASH streams, such as AnimeOnsen, as HLS without transcoding. It also serves MP4 streams with the length and range headers that AVPlayer needs for seeking.
 
 The Docker build uses the [M-Extension-Server v1.1.1 headless converter](https://github.com/kodjodevf/M-Extension-Server/releases/tag/ios-runtime-v11) for anime APKs. It rebuilds previously generated anime JARs so extensions that failed JVM verification can register. Existing APKs, preferences and the Miwayomi API stay in place. The container builds the converter integration from source and downloads the checksum-pinned upstream JAR.
 

@@ -1,5 +1,35 @@
 import Foundation
 
+enum SubtitleLanguagePreference {
+    static func preferredOrder(for labels: [String], languages: [String] = Locale.preferredLanguages) -> [Int] {
+        let languageNames = (languages + ["en"]).map { language in
+            let code = language.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? language
+            return [code, Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "",
+                    Locale.current.localizedString(forLanguageCode: code) ?? ""]
+                .map(normalize).filter { !$0.isEmpty }
+        }
+
+        return labels.enumerated().map { index, label in
+            let text = normalize(label)
+            let words = Set(text.split(separator: " "))
+            let partial = !words.isDisjoint(with: ["signs", "songs", "forced"])
+            let language = languageNames.firstIndex { names in
+                names.contains { (" " + text + " ").contains(" " + $0 + " ") }
+            } ?? languageNames.count
+            return (index: index, partial: partial, language: language)
+        }.sorted { lhs, rhs in
+            if lhs.partial != rhs.partial { return !lhs.partial }
+            if lhs.language != rhs.language { return lhs.language < rhs.language }
+            return lhs.index < rhs.index
+        }.map(\.index)
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en"))
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+    }
+}
+
 struct SubtitleTimeline {
     private let cues: [Cue]
     private let latestEnd: [Double]

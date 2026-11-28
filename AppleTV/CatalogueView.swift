@@ -199,6 +199,7 @@ private struct EpisodeView: View {
     @State private var loading = true
     @State private var errorMessage: String?
     @State private var revision = 0
+    @State private var startedPlayback = false
 
     var body: some View {
         ScrollView {
@@ -244,7 +245,11 @@ private struct EpisodeView: View {
         do {
             let result = try await backend.streams(for: episode, source: source)
             try Task.checkCancellation()
-            streams = result.filter(\.preferred) + result.filter { !$0.preferred }
+            streams = Stream.highestQualityFirst(result)
+            if !startedPlayback, let best = streams.first {
+                startedPlayback = true
+                playback = backend.playback(for: best, episode: episode, source: source)
+            }
         } catch {
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription

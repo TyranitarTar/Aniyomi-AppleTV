@@ -53,14 +53,17 @@ private struct NativePlayer: UIViewControllerRepresentable {
         let player = AVPlayer(playerItem: item)
         controller.player = player
         controller.delegate = context.coordinator
-        controller.speeds = [
-            AVPlaybackSpeed(rate: 1, localizedName: "Normal speed"),
-            AVPlaybackSpeed(rate: 1.25, localizedName: "One and a quarter times speed"),
-            AVPlaybackSpeed(rate: 1.5, localizedName: "One and a half times speed"),
-            AVPlaybackSpeed(rate: 1.75, localizedName: "One and three quarters times speed"),
-            AVPlaybackSpeed(rate: 2, localizedName: "Double speed")
-        ]
-        if !video.subtitles.isEmpty {
+        controller.speeds = PlaybackSpeedPreference.rates.map { rate in
+            let label = rate.formatted(.number.precision(.fractionLength(0...2)))
+            return AVPlaybackSpeed(rate: rate, localizedName: "\(label)×")
+        }
+        player.defaultRate = PlaybackSpeedPreference.restore()
+        context.coordinator.speed = player.observe(\.defaultRate, options: [.new]) { _, change in
+            if let rate = change.newValue { PlaybackSpeedPreference.remember(rate) }
+        }
+        if video.subtitles.isEmpty {
+            context.coordinator.embeddedSubtitles = Task { await selectEmbeddedSubtitles(in: item) }
+        } else {
             context.coordinator.captions = PlayerSubtitles(controller: controller, player: player, tracks: video.subtitles)
         }
 
@@ -84,7 +87,10 @@ private struct NativePlayer: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {}
 
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        if let rate = controller.player?.defaultRate { PlaybackSpeedPreference.remember(rate) }
+        coordinator.speed?.invalidate()
         coordinator.captions?.stop()
+        coordinator.embeddedSubtitles?.cancel()
         coordinator.status?.invalidate()
         if let stall = coordinator.stall { NotificationCenter.default.removeObserver(stall) }
         controller.player?.pause()
@@ -94,8 +100,10 @@ private struct NativePlayer: UIViewControllerRepresentable {
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
         let close: () -> Void
         var status: NSKeyValueObservation?
+        var speed: NSKeyValueObservation?
         var stall: NSObjectProtocol?
         var captions: PlayerSubtitles?
+        var embeddedSubtitles: Task<Void, Never>?
 
         init(close: @escaping () -> Void) {
             self.close = close
@@ -105,6 +113,19 @@ private struct NativePlayer: UIViewControllerRepresentable {
             close()
             return false
         }
+    }
+}
+
+@MainActor
+private func selectEmbeddedSubtitles(in item: AVPlayerItem) async {
+    guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible), !Task.isCancelled else { return }
+    let labels = group.options.map { option in
+        let language = option.extendedLanguageTag ?? ""
+        let forced = option.hasMediaCharacteristic(.containsOnlyForcedSubtitles) ? " forced" : ""
+        return "\(option.displayName) \(language)\(forced)"
+    }
+    if let index = SubtitleLanguagePreference.preferredOrder(for: labels).first {
+        item.select(group.options[index], in: group)
     }
 }
 
@@ -128,10 +149,10 @@ private final class PlayerSubtitles {
         if let overlay = controller.contentOverlayView {
             configureCaption(in: overlay)
         }
-        updateMenu()
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] _ in
             Task { @MainActor in self?.updateCaption() }
         }
+        load(SubtitleLanguagePreference.preferredOrder(for: tracks.map(\.title)), automatically: true)
     }
 
     func stop() {
@@ -180,36 +201,52 @@ private final class PlayerSubtitles {
     }
 
     private func select(_ index: Int?) {
+        load(index.map { [$0] } ?? [], automatically: false)
+    }
+
+    private func load(_ candidates: [Int], automatically: Bool) {
         task?.cancel()
-        selected = index
+        selected = candidates.first
         timeline = nil
         updateCaption()
         updateMenu()
-        guard let index else { return }
-        let url = tracks[index].url
+        guard !candidates.isEmpty else { return }
         task = Task { [weak self] in
-            do {
-                let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 15))
-                guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-                    throw SubtitleError.downloadFailed
+            guard let self else { return }
+            for index in candidates {
+                do {
+                    let url = tracks[index].url
+                    let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 15))
+                    guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+                        throw SubtitleError.downloadFailed
+                    }
+                    let cues = try SubtitleTimeline(data: data)
+                    guard !Task.isCancelled else { return }
+                    if let item = player.currentItem,
+                       let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
+                       group.allowsEmptySelection, !Task.isCancelled {
+                        item.select(nil, in: group)
+                    }
+                    guard !Task.isCancelled else { return }
+                    selected = index
+                    timeline = cues
+                    updateCaption()
+                    updateMenu()
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if !automatically {
+                        let message = UIAlertController(title: "Subtitles Unavailable",
+                                                        message: error.localizedDescription, preferredStyle: .alert)
+                        message.addAction(UIAlertAction(title: "OK", style: .default))
+                        controller?.present(message, animated: true)
+                    }
                 }
-                let cues = try SubtitleTimeline(data: data)
-                guard !Task.isCancelled, let self else { return }
-                if let item = player.currentItem,
-                   let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
-                   group.allowsEmptySelection, !Task.isCancelled {
-                    item.select(nil, in: group)
-                }
-                guard !Task.isCancelled else { return }
-                timeline = cues
-                updateCaption()
-            } catch {
-                guard !Task.isCancelled, let self else { return }
-                selected = nil
-                updateMenu()
-                let message = UIAlertController(title: "Subtitles Unavailable", message: error.localizedDescription, preferredStyle: .alert)
-                message.addAction(UIAlertAction(title: "OK", style: .default))
-                controller?.present(message, animated: true)
+            }
+            selected = nil
+            updateMenu()
+            if automatically, let item = player.currentItem {
+                await selectEmbeddedSubtitles(in: item)
             }
         }
     }
