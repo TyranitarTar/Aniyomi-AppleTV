@@ -9,7 +9,7 @@ ADD --checksum=sha256:45fd42052750e70663e19ad45669c9cd591df8c89acfcda9a0b15ddd07
 COPY *.java .
 COPY web-subtitles.js .
 RUN javac -cp miwayomi-all.jar -d builder BuildOverlay.java \
-    && javac -cp miwayomi-all.jar -d classes ExtensionConverter.java MiwayomiLauncher.java \
+    && javac -cp miwayomi-all.jar -d classes ExtensionConverter.java MiwayomiLauncher.java DashHls.java \
     && java -cp miwayomi-all.jar:builder appletv.backend.BuildOverlay miwayomi-all.jar extension-converter.jar classes web-subtitles.js \
     && jar --create --file extension-repair.jar -C classes .
 

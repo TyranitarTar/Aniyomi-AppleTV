@@ -6,13 +6,13 @@ struct AnimeTVApp: App {
         WindowGroup {
             HomeView()
                 .preferredColorScheme(.dark)
-                .tint(.mint)
+                .tint(.blue)
         }
     }
 }
 
 struct HomeView: View {
-    @AppStorage("backendAddress") private var address = ""
+    @AppStorage("backendAddress") private var address = Miwayomi.defaultAddress
     @StateObject private var library = LibraryStore()
     @State private var sources: [AnimeSource] = []
     @State private var sourceError: String?
@@ -90,7 +90,7 @@ struct HomeView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 15) {
                                     Image(systemName: "play.rectangle.fill")
-                                        .foregroundStyle(.mint)
+                                        .foregroundStyle(.blue)
                                     Text(source.name).font(.title3.bold()).lineLimit(2, reservesSpace: true)
                                     Text(source.lang.uppercased()).font(.caption).foregroundStyle(.secondary)
                                 }
@@ -107,7 +107,7 @@ struct HomeView: View {
             .padding(56)
         }
         .background {
-            LinearGradient(colors: [Color(red: 0.08, green: 0.17, blue: 0.20), .black],
+            LinearGradient(colors: [Color(red: 0.06, green: 0.12, blue: 0.24), .black],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
         }
@@ -160,7 +160,7 @@ private struct BackendSettingsView: View {
             VStack(alignment: .leading, spacing: 25) {
                 Text("Backend Settings").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 Text("Enter the address of the PC running Miwayomi.").foregroundStyle(.secondary)
-                TextField("http://192.168.1.10:4567", text: $address)
+                TextField(Miwayomi.defaultAddress, text: $address)
                     .accessibilityLabel("Miwayomi URL")
                     .disabled(connectionTask != nil)
                 if let errorMessage {

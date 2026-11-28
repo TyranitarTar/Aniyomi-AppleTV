@@ -21,9 +21,13 @@ docker compose up -d
 
 Open `http://192.168.1.10:4567` on the PC, substituting your address. Install and configure an anime extension through Miwayomi’s web interface. In Anime TV, open **Settings**, enter the same URL, and choose **Save & Connect**. The app checks the connection before opening **Browse**. Select a source to browse, search, or choose an episode.
 
+On a fresh installation the app tries `http://192.168.1.80:4567`. Use **Settings** to change the address. The app uses the last saved address on subsequent launches.
+
 On a show’s detail screen, use **Add to Favorites**. The **Library** tab loads saved anime from the connected Miwayomi server, including anime favorited in its browser interface.
 
 The Compose service persists extensions and preferences in its `data` volume. Its gateway keeps rewritten HLS playlist and segment links on the same origin. The app passes stream headers and the source ID to Miwayomi, which makes upstream requests and handles byte ranges. AVPlayer handles compatible HLS and direct files. A source’s availability and stream formats determine whether each episode can play.
+
+On Apple TV, open **Source Subtitles** in the playback controls and choose a track. WebVTT, SRT, and ASS dialogue text are supported. ASS typography, positioning, and animation are omitted. The Docker gateway presents compatible static H.264/AAC DASH streams, such as AnimeOnsen, as HLS without transcoding. It also serves MP4 streams with the length and range headers that AVPlayer needs for seeking.
 
 The Docker build uses the [M-Extension-Server v1.1.1 headless converter](https://github.com/kodjodevf/M-Extension-Server/releases/tag/ios-runtime-v11) for anime APKs. It rebuilds previously generated anime JARs so extensions that failed JVM verification can register. Existing APKs, preferences and the Miwayomi API stay in place. The container builds the converter integration from source and downloads the checksum-pinned upstream JAR.
 

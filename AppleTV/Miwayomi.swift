@@ -38,6 +38,17 @@ struct Stream: Decodable, Hashable {
     let resolution: Int?
     let preferred: Bool
     let headers: [String: String]?
+    let subtitleTracks: [SourceSubtitleTrack]?
+}
+
+struct SourceSubtitleTrack: Decodable, Hashable {
+    let url: String
+    let lang: String
+}
+
+struct PlaybackSubtitleTrack: Hashable {
+    let title: String
+    let url: URL
 }
 
 struct AnimePage: Decodable {
@@ -65,6 +76,7 @@ struct Playback: Identifiable {
     let id = UUID()
     let title: String
     let url: URL
+    var subtitles: [PlaybackSubtitleTrack] = []
 
     static let demo = Playback(
         title: "Apple HLS Demo",
@@ -73,6 +85,7 @@ struct Playback: Identifiable {
 }
 
 struct Miwayomi: Equatable {
+    static let defaultAddress = "http://192.168.1.80:4567"
     private let baseURL: URL
 
     init(address: String) throws {
@@ -159,28 +172,40 @@ struct Miwayomi: Equatable {
         return result.videos.filter { stream in
             guard let url = URL(string: stream.videoUrl), let scheme = url.scheme?.lowercased(),
                   ["https", "http"].contains(scheme), url.host != nil,
-                  !["mpd", "mkv", "webm"].contains(url.pathExtension.lowercased()) else { return false }
+                  !["mkv", "webm"].contains(url.pathExtension.lowercased()) else { return false }
             return seen.insert(stream).inserted
         }
     }
 
     func playback(for stream: Stream, episode: Episode, source: AnimeSource) -> Playback {
-        let fileExtension = URL(string: stream.videoUrl)?.pathExtension.lowercased() ?? ""
-        let route = ["mp4", "m4v", "mov"].contains(fileExtension) ? "proxy" : "hls"
-        var parameters = [
-            URLQueryItem(name: "url", value: stream.videoUrl),
-            URLQueryItem(name: "sourceId", value: source.id)
-        ]
-
+        let media = URL(string: stream.videoUrl)
+        let fileExtension = media?.pathExtension.lowercased() ?? ""
+        let route: [String]
+        switch fileExtension {
+        case "mpd": route = ["dash-hls", "master.m3u8"]
+        case "mp4", "m4v", "mov": route = ["media", "video.\(fileExtension)"]
+        default: route = ["hls"]
+        }
         let headers = (stream.headers ?? [:]).sorted { $0.key < $1.key }.compactMap { name, value in
             guard !name.contains(":"), !name.contains(where: \.isNewline),
                   !value.contains(where: \.isNewline) else { return nil as String? }
             return "\(name): \(value)"
         }
-        if !headers.isEmpty {
-            parameters.append(URLQueryItem(name: "headers", value: headers.joined(separator: "\n")))
+        func parameters(_ url: String) -> [URLQueryItem] {
+            var result = [URLQueryItem(name: "url", value: url), URLQueryItem(name: "sourceId", value: source.id)]
+            if !headers.isEmpty { result.append(URLQueryItem(name: "headers", value: headers.joined(separator: "\n"))) }
+            return result
         }
-        return Playback(title: episode.name, url: endpoint([route], parameters))
+        var seen = Set<URL>()
+        let subtitles = (stream.subtitleTracks ?? []).enumerated().compactMap { index, track -> PlaybackSubtitleTrack? in
+            guard let url = URL(string: track.url, relativeTo: media)?.absoluteURL,
+                  let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  url.host != nil, seen.insert(url).inserted else { return nil }
+            let name = track.lang.trimmingCharacters(in: .whitespacesAndNewlines)
+            return PlaybackSubtitleTrack(title: name.isEmpty ? "Track \(index + 1)" : name,
+                                         url: endpoint(["proxy"], parameters(url.absoluteString)))
+        }
+        return Playback(title: episode.name, url: endpoint(route, parameters(stream.videoUrl)), subtitles: subtitles)
     }
 
     func posterURL(for anime: Anime, source: AnimeSource) -> URL? {

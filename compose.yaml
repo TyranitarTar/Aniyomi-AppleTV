@@ -2,7 +2,7 @@ name: appletv-backend
 
 services:
   miwayomi:
-    image: appletv-miwayomi:0.2.9-repair.2
+    image: appletv-miwayomi:0.2.9-repair.3
     build: ./backend/extension-repair
     hostname: miwayomi
     environment:

@@ -47,6 +47,7 @@ jobs:
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")" == AppleTVOS ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$plist")" == 3 ]]
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          test -s "$app/Assets.car"
           xcrun lipo "$app/$executable" -verify_arch arm64
           xcrun vtool -show-build "$app/$executable"
           mkdir -p "$RUNNER_TEMP/AnimeTVStaging/Payload" build
