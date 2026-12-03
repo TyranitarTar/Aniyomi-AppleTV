@@ -8,30 +8,39 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* AnimeTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* AnimeTVApp.swift */; };
 		A10000000000000000000002 /* CatalogueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* CatalogueView.swift */; };
-		A10000000000000000000003 /* Miwayomi.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* Miwayomi.swift */; };
+		A10000000000000000000003 /* PlaybackModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* PlaybackModels.swift */; };
 		A10000000000000000000004 /* PlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* PlaybackView.swift */; };
 		A10000000000000000000005 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* LibraryView.swift */; };
 		A10000000000000000000006 /* Subtitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* Subtitles.swift */; };
 		A10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* Assets.xcassets */; };
+		A10000000000000000000008 /* NativeCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* NativeCatalogue.swift */; };
+		A10000000000000000000009 /* StandaloneModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* StandaloneModels.swift */; };
+		A10000000000000000000010 /* MediaRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* MediaRelay.swift */; };
+		A10000000000000000000011 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000002 /* SwiftSoup */; };
+		A10000000000000000000012 /* ThirdPartyLicenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* ThirdPartyLicenses.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* AnimeTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimeTVApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* CatalogueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogueView.swift; sourceTree = "<group>"; };
-		A20000000000000000000003 /* Miwayomi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Miwayomi.swift; sourceTree = "<group>"; };
+		A20000000000000000000003 /* PlaybackModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackModels.swift; sourceTree = "<group>"; };
 		A20000000000000000000004 /* PlaybackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackView.swift; sourceTree = "<group>"; };
 		A20000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000006 /* AppleTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AppleTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000007 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* Subtitles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Subtitles.swift; sourceTree = "<group>"; };
 		A20000000000000000000009 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000000000000000000010 /* NativeCatalogue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCatalogue.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* StandaloneModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandaloneModels.swift; sourceTree = "<group>"; };
+		A20000000000000000000012 /* MediaRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRelay.swift; sourceTree = "<group>"; };
+		A20000000000000000000013 /* ThirdPartyLicenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyLicenses.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A30000000000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (A10000000000000000000011 /* SwiftSoup in Frameworks */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -47,12 +56,16 @@
 			children = (
 				A20000000000000000000001 /* AnimeTVApp.swift */,
 				A20000000000000000000002 /* CatalogueView.swift */,
-				A20000000000000000000003 /* Miwayomi.swift */,
+				A20000000000000000000003 /* PlaybackModels.swift */,
 				A20000000000000000000004 /* PlaybackView.swift */,
 				A20000000000000000000005 /* Info.plist */,
 				A20000000000000000000007 /* LibraryView.swift */,
 				A20000000000000000000008 /* Subtitles.swift */,
 				A20000000000000000000009 /* Assets.xcassets */,
+				A20000000000000000000010 /* NativeCatalogue.swift */,
+				A20000000000000000000011 /* StandaloneModels.swift */,
+				A20000000000000000000012 /* MediaRelay.swift */,
+				A20000000000000000000013 /* ThirdPartyLicenses.txt */,
 			);
 			path = AppleTV;
 			sourceTree = "<group>";
@@ -77,6 +90,7 @@
 			buildRules = ();
 			dependencies = ();
 			name = AppleTV;
+			packageProductDependencies = (A90000000000000000000002 /* SwiftSoup */);
 			productName = AppleTV;
 			productReference = A20000000000000000000006 /* AppleTV.app */;
 			productType = "com.apple.product-type.application";
@@ -97,6 +111,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (en, Base);
 			mainGroup = A40000000000000000000001;
+			packageReferences = (A90000000000000000000001 /* XCRemoteSwiftPackageReference "SwiftSoup" */);
 			productRefGroup = A40000000000000000000003 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -108,7 +123,7 @@
 		A30000000000000000000003 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A10000000000000000000007 /* Assets.xcassets in Resources */);
+			files = (A10000000000000000000007 /* Assets.xcassets in Resources */, A10000000000000000000012 /* ThirdPartyLicenses.txt in Resources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -120,10 +135,13 @@
 			files = (
 				A10000000000000000000001 /* AnimeTVApp.swift in Sources */,
 				A10000000000000000000002 /* CatalogueView.swift in Sources */,
-				A10000000000000000000003 /* Miwayomi.swift in Sources */,
+				A10000000000000000000003 /* PlaybackModels.swift in Sources */,
 				A10000000000000000000004 /* PlaybackView.swift in Sources */,
 				A10000000000000000000005 /* LibraryView.swift in Sources */,
 				A10000000000000000000006 /* Subtitles.swift in Sources */,
+				A10000000000000000000008 /* NativeCatalogue.swift in Sources */,
+				A10000000000000000000009 /* StandaloneModels.swift in Sources */,
+				A10000000000000000000010 /* MediaRelay.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -157,7 +175,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppleTV/Info.plist;
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.aniyomiviewer.tvos;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
@@ -174,7 +192,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppleTV/Info.plist;
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.aniyomiviewer.tvos;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
@@ -199,6 +217,22 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A90000000000000000000001 /* XCRemoteSwiftPackageReference "SwiftSoup" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/scinfu/SwiftSoup.git";
+			requirement = { kind = exactVersion; version = 2.14.5; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A90000000000000000000002 /* SwiftSoup */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A90000000000000000000001 /* XCRemoteSwiftPackageReference "SwiftSoup" */;
+			productName = SwiftSoup;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A60000000000000000000001 /* Project object */;
 }

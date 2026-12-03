@@ -6,210 +6,230 @@ struct AnimeTVApp: App {
         WindowGroup {
             HomeView()
                 .preferredColorScheme(.dark)
-                .tint(.blue)
+                .tint(Color(red: 0.39, green: 0.80, blue: 1))
         }
     }
 }
 
-struct HomeView: View {
-    @AppStorage("backendAddress") private var address = Miwayomi.defaultAddress
+private struct HomeView: View {
     @StateObject private var library = LibraryStore()
-    @State private var sources: [AnimeSource] = []
-    @State private var sourceError: String?
-    @State private var loading = false
-    @State private var sourceRequest: UUID?
-    @State private var refresh = 0
-    @State private var tab = Section.browse
-    @State private var playback: Playback?
+    @StateObject private var catalogue = CatalogueStore()
+    @AppStorage("disabledProviders") private var disabledProviders = ""
+    @State private var section = Section.home
+    @State private var settings = false
 
-    private var backend: Miwayomi? {
-        address.isEmpty ? nil : try? Miwayomi(address: address)
+    private var sources: [AnimeProvider] {
+        let disabled = Set(disabledProviders.split(separator: ",").map(String.init))
+        return AnimeProvider.allCases.filter { !disabled.contains($0.rawValue) }
     }
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: $section) {
             NavigationStack {
-                LibraryView(sources: sources, backend: backend, openBrowse: { tab = .browse },
-                            openSettings: { tab = .settings })
-            }
-            .tabItem { Label("Library", systemImage: "heart") }
-            .tag(Section.library)
-
-            NavigationStack { browse }
-                .tabItem { Label("Browse", systemImage: "rectangle.grid.2x2") }
-                .tag(Section.browse)
-
-            NavigationStack {
-                BackendSettingsView(savedAddress: address, connected: acceptConnection) {
-                    playback = .demo
+                HomeScreen(sources: sources, browse: { section = .browse }, search: { section = .search }) {
+                    settings = true
                 }
             }
-            .tabItem { Label("Settings", systemImage: "gearshape") }
-            .tag(Section.settings)
+            .tabItem { Label("Home", systemImage: "house") }.tag(Section.home)
+
+            NavigationStack {
+                BrowseScreen(sources: sources)
+            }
+            .tabItem { Label("Browse", systemImage: "rectangle.grid.2x2") }.tag(Section.browse)
+
+            NavigationStack {
+                SearchScreen(sources: sources)
+            }
+            .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(Section.search)
+
+            NavigationStack {
+                LibraryScreen(browse: { section = .browse })
+            }
+            .tabItem { Label("Library", systemImage: "heart") }.tag(Section.library)
         }
         .environmentObject(library)
-        .task(id: refresh) {
-            library.configure(backend)
-            await loadSources()
-            await library.reload()
-        }
-        .fullScreenCover(item: $playback) { video in
-            PlaybackView(videos: [video]) { playback = nil }
+        .environmentObject(catalogue)
+        .task(id: sources) { await catalogue.refresh(sources) }
+        .sheet(isPresented: $settings) {
+            SettingsScreen(disabledProviders: $disabledProviders)
         }
     }
 
-    private var browse: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 34) {
-                HStack(spacing: 32) {
-                    Text("Anime Sources").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    if !address.isEmpty {
-                        Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
-                            .disabled(loading)
-                    }
-                }
-
-                if address.isEmpty {
-                    Text("Connect to Miwayomi to browse your anime extensions.")
-                        .foregroundStyle(.secondary)
-                    Button("Connect Backend", systemImage: "network") { tab = .settings }
-                        .buttonStyle(.borderedProminent)
-                } else if loading {
-                    ProgressView("Loading anime sources…")
-                } else if let sourceError {
-                    Text(sourceError).foregroundStyle(.secondary)
-                    Button("Backend Settings", systemImage: "gearshape") { tab = .settings }
-                } else if sources.isEmpty {
-                    Text("Install an anime extension in Miwayomi’s web interface, then refresh.")
-                        .foregroundStyle(.secondary)
-                } else if let backend {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 30)], spacing: 30) {
-                        ForEach(sources) { source in
-                            NavigationLink {
-                                CatalogueView(backend: backend, source: source)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 15) {
-                                    Image(systemName: "play.rectangle.fill")
-                                        .foregroundStyle(.blue)
-                                    Text(source.name).font(.title3.bold()).lineLimit(2, reservesSpace: true)
-                                    Text(source.lang.uppercased()).font(.caption).foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(28)
-                                .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 18))
-                            }
-                            .buttonStyle(.card)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(56)
-        }
-        .background {
-            LinearGradient(colors: [Color(red: 0.06, green: 0.12, blue: 0.24), .black],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .ignoresSafeArea()
-        }
-    }
-
-    private func acceptConnection(_ value: String, _ loaded: [AnimeSource]) {
-        sourceRequest = nil
-        address = value
-        sources = loaded
-        loading = false
-        sourceError = nil
-        library.configure(backend)
-        Task { await library.reload() }
-        tab = .browse
-    }
-
-    private func loadSources() async {
-        let requestedAddress = address
-        guard !requestedAddress.isEmpty else { return }
-        let request = UUID()
-        sourceRequest = request
-        sourceError = nil
-        loading = true
-        defer {
-            if sourceRequest == request { loading = false }
-        }
-        do {
-            let loaded = try await Miwayomi(address: requestedAddress).sources()
-            guard sourceRequest == request && !Task.isCancelled else { return }
-            sources = loaded
-        } catch {
-            guard sourceRequest == request && !Task.isCancelled else { return }
-            sourceError = BackendError.connectionMessage(error, address: requestedAddress)
-        }
-    }
-
-    private enum Section: Hashable { case library, browse, settings }
+    private enum Section: Hashable { case home, browse, search, library }
 }
 
-private struct BackendSettingsView: View {
-    let savedAddress: String
-    let connected: (String, [AnimeSource]) -> Void
-    let playDemo: () -> Void
-    @State private var address = ""
-    @State private var errorMessage: String?
-    @State private var connectionTask: Task<Void, Never>?
+private struct HomeScreen: View {
+    let sources: [AnimeProvider]
+    let browse: () -> Void
+    let search: () -> Void
+    let settings: () -> Void
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var catalogue: CatalogueStore
+    @State private var playback: EpisodeLaunch?
+
+    private var featured: Series? {
+        library.continueWatching.first?.series
+            ?? library.favorites.first
+            ?? sources.lazy.compactMap { catalogue.shelves[$0]?.titles.first }.first
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 25) {
-                Text("Backend Settings").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text("Enter the address of the PC running Miwayomi.").foregroundStyle(.secondary)
-                TextField(Miwayomi.defaultAddress, text: $address)
-                    .accessibilityLabel("Miwayomi URL")
-                    .disabled(connectionTask != nil)
-                if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 40) {
+                hero
+                if !library.continueWatching.isEmpty {
+                    ContinueShelf { playback = EpisodeLaunch(saved: $0) }
                 }
-                if connectionTask != nil {
-                    ProgressView("Checking the connection…")
-                }
-                HStack(spacing: 24) {
-                    Button("Save & Connect", action: connect)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(connectionTask != nil)
-                    if !savedAddress.isEmpty {
-                        Button("Remove Backend", role: .destructive) { connected("", []) }
-                            .disabled(connectionTask != nil)
+                if !library.favorites.isEmpty {
+                    SeriesShelf(title: "Favorites", shows: library.favorites)
+                } else {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text("Favorites").font(.title2.bold())
+                        Text("Save a series to see it here.").foregroundStyle(.secondary)
+                        HStack(spacing: 24) {
+                            Button("Browse", action: browse)
+                            Button("Search", action: search)
+                        }
                     }
+                    .focusSection()
                 }
-                Button("Play HLS Demo", systemImage: "play.fill", action: playDemo)
+                ForEach(sources) { provider in
+                    SourceShelf(provider: provider, title: provider.name)
+                }
             }
-            .frame(maxWidth: 1150, alignment: .leading)
-            .padding(56)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 72)
+            .padding(.bottom, 56)
         }
-        .onAppear { address = savedAddress }
-        .onDisappear {
-            connectionTask?.cancel()
-            connectionTask = nil
+        .background { TVBackdrop() }
+        .fullScreenCover(item: $playback) { launch in
+            EpisodePlayer(launch: launch) { playback = nil }
         }
     }
 
-    private func connect() {
-        let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        errorMessage = nil
-        guard !value.isEmpty else {
-            errorMessage = BackendError.invalidAddress.localizedDescription
-            return
-        }
-
-        connectionTask = Task {
-            do {
-                let sources = try await Miwayomi(address: value).sources()
-                guard !Task.isCancelled else { return }
-                connectionTask = nil
-                connected(value, sources)
-            } catch {
-                guard !Task.isCancelled else { return }
-                connectionTask = nil
-                errorMessage = BackendError.connectionMessage(error, address: value)
+    private var hero: some View {
+        let resume = library.continueWatching.first
+        return ZStack(alignment: .leading) {
+            if let featured {
+                Artwork(url: featured.backdrop ?? featured.poster, tint: featured.provider)
+                    .overlay {
+                        LinearGradient(stops: [.init(color: Color(red: 0.025, green: 0.055, blue: 0.12), location: 0),
+                                               .init(color: .black.opacity(0.82), location: 0.35),
+                                               .init(color: .black.opacity(0.12), location: 1)],
+                                       startPoint: .leading, endPoint: .trailing)
+                    }
+            } else {
+                LinearGradient(colors: [Color(red: 0.025, green: 0.06, blue: 0.15),
+                                        Color(red: 0.07, green: 0.22, blue: 0.44)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .overlay(alignment: .trailing) {
+                        Image("FoxMark").resizable().scaledToFit()
+                            .frame(width: 440, height: 300).padding(.trailing, 80)
+                            .accessibilityHidden(true)
+                    }
             }
+
+            VStack(alignment: .leading, spacing: 18) {
+                Text(featured?.title ?? "Anime TV").font(.largeTitle.bold()).lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                if let resume {
+                    Text("\(resume.episode.title) · \(resume.series.provider.name)")
+                        .font(.title3).foregroundStyle(.secondary)
+                } else if let featured {
+                    Text(featured.provider.name).font(.title3).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 24) {
+                    if let resume {
+                        Button("Resume \(resume.episode.title)", systemImage: "play.fill") {
+                            playback = EpisodeLaunch(saved: resume)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    if let featured {
+                        NavigationLink {
+                            SeriesScreen(series: featured)
+                        } label: {
+                            Text("Series Details")
+                        }
+                    } else {
+                        Button("Browse Sources", systemImage: "square.grid.2x2", action: browse)
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .padding(52)
+            .frame(maxWidth: 950, alignment: .leading)
         }
+        .frame(height: 366)
+        .clipShape(.rect(cornerRadius: 28))
+        .overlay(alignment: .topTrailing) {
+            Button(action: settings) { Image(systemName: "gearshape").accessibilityLabel("Settings") }
+                .padding(26)
+        }
+        .focusSection()
+    }
+}
+
+private struct SettingsScreen: View {
+    @Binding var disabledProviders: String
+    @AppStorage("frenchEdition") private var frenchEdition = LanguageVersion.vostfr.rawValue
+    @AppStorage("autoplayNextEpisode") private var autoplay = false
+    @AppStorage("subtitleLanguage") private var subtitleLanguage = "device"
+    @AppStorage("showSubtitlesAutomatically") private var automaticSubtitles = true
+    @Environment(\.dismiss) private var dismiss
+    @State private var demo = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                Text("Settings").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text("Sources").font(.title2.bold())
+                ForEach(AnimeProvider.allCases) { provider in
+                    Toggle(provider.name, isOn: sourceBinding(provider))
+                }
+                Picker("Preferred French edition", selection: $frenchEdition) {
+                    Text("VOSTFR").tag(LanguageVersion.vostfr.rawValue)
+                    Text("VF").tag(LanguageVersion.vf.rawValue)
+                }
+                Toggle("Automatically play the next episode", isOn: $autoplay)
+                Text("Subtitles").font(.title2.bold())
+                Toggle("Show subtitles automatically", isOn: $automaticSubtitles)
+                Picker("Preferred subtitle language", selection: $subtitleLanguage) {
+                    Text("Device Language").tag("device")
+                    Text("English").tag("en")
+                    Text("French").tag("fr")
+                }
+                HStack(spacing: 24) {
+                    Button("Play HLS Demo", systemImage: "play.fill") { demo = true }
+                    Button("Done") { dismiss() }
+                }
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text("Anime TV \(version)").foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: 900, alignment: .leading)
+            .padding(64)
+        }
+        .background { TVBackdrop() }
+        .fullScreenCover(isPresented: $demo) {
+            PlaybackView(videos: [.demo], close: { demo = false })
+        }
+    }
+
+    private func sourceBinding(_ source: AnimeProvider) -> Binding<Bool> {
+        Binding {
+            !disabledProviders.split(separator: ",").contains(Substring(source.rawValue))
+        } set: { enabled in
+            var disabled = Set(disabledProviders.split(separator: ",").map(String.init))
+            if enabled { disabled.remove(source.rawValue) } else { disabled.insert(source.rawValue) }
+            disabledProviders = disabled.sorted().joined(separator: ",")
+        }
+    }
+}
+
+struct TVBackdrop: View {
+    var body: some View {
+        LinearGradient(colors: [Color(red: 0.05, green: 0.10, blue: 0.21), Color(red: 0.015, green: 0.025, blue: 0.06)],
+                       startPoint: .topTrailing, endPoint: .bottomLeading)
+            .ignoresSafeArea()
     }
 }

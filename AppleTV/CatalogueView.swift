@@ -1,298 +1,600 @@
 import SwiftUI
 
-struct CatalogueView: View {
-    let backend: Miwayomi
-    let source: AnimeSource
-    @State private var searchText = ""
-    @State private var request = PageRequest()
-    @State private var anime: [Anime] = []
-    @State private var hasMore = false
-    @State private var loading = true
-    @State private var errorMessage: String?
+struct CatalogueShelf: Sendable {
+    var titles: [Series] = []
+    var error: String?
+    var loading = false
+}
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                HStack(spacing: 24) {
-                    TextField("Search \(source.name)", text: $searchText)
-                        .onSubmit { search(searchText) }
-                    Button("Search", systemImage: "magnifyingglass") { search(searchText) }
-                    if !request.query.isEmpty {
-                        Button("Popular") {
-                            searchText = ""
-                            search("")
-                        }
-                    }
-                }
-                .focusSection()
+@MainActor
+final class CatalogueStore: ObservableObject {
+    @Published private(set) var shelves: [AnimeProvider: CatalogueShelf] = [:]
+    private var requests: [AnimeProvider: UUID] = [:]
 
-                if !anime.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 32)], spacing: 36) {
-                        ForEach(anime) { show in
-                            NavigationLink {
-                                AnimeDetailView(backend: backend, source: source, anime: show)
-                            } label: {
-                                AnimeCard(title: show.title, poster: backend.posterURL(for: show, source: source))
-                            }
-                            .buttonStyle(.card)
-                            .accessibilityLabel(show.title)
-                        }
-                    }
-                }
-
-                if loading {
-                    ProgressView("Loading titles…")
-                } else if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.secondary)
-                    Button("Retry") { request.revision += 1 }
-                } else if anime.isEmpty {
-                    Text(request.query.isEmpty ? "This source returned an empty catalogue." : "No matching titles.")
-                        .foregroundStyle(.secondary)
-                } else if hasMore {
-                    Button("Load More") { request.page += 1 }
-                }
+    func refresh(_ providers: [AnimeProvider]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for provider in providers {
+                group.addTask { await self.refresh(provider) }
             }
-            .padding(52)
         }
-        .navigationTitle(source.name)
-        .task(id: request) { await load(request) }
     }
 
-    private func search(_ text: String) {
-        request = PageRequest(query: text.trimmingCharacters(in: .whitespacesAndNewlines), revision: request.revision + 1)
-    }
-
-    private func load(_ target: PageRequest) async {
-        if target.page == 1 {
-            anime = []
-            hasMore = false
+    func refresh(_ provider: AnimeProvider) async {
+        if shelves[provider]?.loading == true { return }
+        let request = UUID()
+        requests[provider] = request
+        shelves[provider] = CatalogueShelf(titles: shelves[provider]?.titles ?? [], loading: true)
+        defer {
+            if requests[provider] == request { shelves[provider]?.loading = false }
         }
-        loading = true
-        errorMessage = nil
-
         do {
-            let page = try await backend.catalogue(source: source, query: target.query, page: target.page)
+            let page = try await NativeCatalogue(provider: provider).listing()
             try Task.checkCancellation()
-            var ids = Set(anime.map(\.id))
-            anime.append(contentsOf: page.animes.filter { ids.insert($0.id).inserted })
-            hasMore = page.hasNextPage
+            guard requests[provider] == request else { return }
+            shelves[provider] = CatalogueShelf(titles: Array(page.series.prefix(12)))
         } catch {
-            guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            guard !Task.isCancelled, requests[provider] == request else { return }
+            shelves[provider]?.error = error.localizedDescription
         }
-        loading = false
-    }
-
-    private struct PageRequest: Equatable {
-        var query = ""
-        var page = 1
-        var revision = 0
     }
 }
 
-struct AnimeDetailView: View {
-    let backend: Miwayomi
-    let source: AnimeSource
-    let anime: Anime
-    @EnvironmentObject private var library: LibraryStore
-    @State private var detail: Anime?
-    @State private var episodes: [Episode] = []
-    @State private var loading = true
-    @State private var errorMessage: String?
-    @State private var revision = 0
-    @State private var favoriteError: String?
-    @State private var playingEpisode: Episode?
-    @State private var openedEpisodeID: Episode.ID?
-    @FocusState private var focusedEpisodeID: Episode.ID?
+struct BrowseScreen: View {
+    let sources: [AnimeProvider]
+    @EnvironmentObject private var catalogue: CatalogueStore
 
-    private var favoriteKey: AnimeFavorite.Key { .init(sourceId: source.id, url: anime.url) }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 36) {
+                Text("Browse").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                if sources.isEmpty {
+                    Text("Enable a source in Settings to browse its catalogue.").foregroundStyle(.secondary)
+                }
+                ForEach(sources) { provider in
+                    SourceShelf(provider: provider, title: provider.name)
+                }
+            }
+            .padding(64)
+        }
+        .background { TVBackdrop() }
+    }
+}
+
+struct SourceShelf: View {
+    let provider: AnimeProvider
+    let title: String
+    @EnvironmentObject private var catalogue: CatalogueStore
+
+    var body: some View {
+        let shelf = catalogue.shelves[provider] ?? CatalogueShelf(loading: true)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 24) {
+                Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(provider.language).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                NavigationLink("See All") { ProviderGrid(provider: provider) }
+                    .accessibilityLabel("See All on \(provider.name)")
+            }
+            if !shelf.titles.isEmpty {
+                PosterRow(shows: shelf.titles)
+            }
+            if shelf.loading && shelf.titles.isEmpty {
+                ProgressView("Loading \(provider.name)…")
+            } else if let error = shelf.error {
+                HStack(spacing: 24) {
+                    Text(error).font(.callout).foregroundStyle(.secondary)
+                    Button("Retry") { Task { await catalogue.refresh(provider) } }
+                }
+            } else if shelf.titles.isEmpty {
+                Text("No titles available.").foregroundStyle(.secondary)
+            }
+        }
+        .focusSection()
+    }
+}
+
+struct SearchScreen: View {
+    let sources: [AnimeProvider]
+    @State private var entered = ""
+    @State private var request = Request()
+    @State private var results: [AnimeProvider: CatalogueShelf] = [:]
+    @State private var filter: AnimeProvider?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                HStack(alignment: .top, spacing: 38) {
-                    PosterView(url: backend.posterURL(for: detail ?? anime, source: source))
-                        .frame(width: 230)
-                    VStack(alignment: .leading, spacing: 18) {
-                        Text(detail?.title ?? anime.title).font(.title).accessibilityAddTraits(.isHeader)
-                        favoriteButton
-                        if let summary = detail?.description ?? anime.description, !summary.isEmpty {
-                            Text(summary).foregroundStyle(.secondary).lineLimit(8)
-                        }
-                    }
+                Text("Search").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 24) {
+                    TextField("Anime title", text: $entered).onSubmit(perform: search)
+                    Button("Search", systemImage: "magnifyingglass", action: search)
+                        .disabled(entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-
-                Text("Episodes").font(.title2).accessibilityAddTraits(.isHeader)
-
-                if loading {
-                    ProgressView("Loading episodes…")
-                } else if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.secondary)
-                    Button("Retry") { revision += 1 }
-                } else if episodes.isEmpty {
-                    Text("This source returned no episodes.").foregroundStyle(.secondary)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(episodes) { episode in
-                            Button {
-                                openedEpisodeID = episode.id
-                                playingEpisode = episode
-                            } label: {
-                                Text(episode.name).frame(maxWidth: 1000, alignment: .leading)
+                if sources.isEmpty {
+                    Text("Enable a source in Settings to search.").foregroundStyle(.secondary)
+                } else if !request.query.isEmpty {
+                    Picker("Source", selection: $filter) {
+                        Text("All Sources").tag(Optional<AnimeProvider>.none)
+                        ForEach(sources) { provider in Text(provider.name).tag(Optional(provider)) }
+                    }
+                    ForEach(sources.filter { filter == nil || filter == $0 }) { provider in
+                        let shelf = results[provider] ?? CatalogueShelf(loading: true)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(provider.name).font(.title2.bold())
+                            if shelf.loading {
+                                ProgressView()
+                            } else if let error = shelf.error {
+                                HStack(spacing: 20) {
+                                    Text(error).foregroundStyle(.secondary)
+                                    Button("Retry") { Task { await refresh(provider, request: request) } }
+                                }
+                            } else if shelf.titles.isEmpty {
+                                Text("No matching titles.").foregroundStyle(.secondary)
+                            } else {
+                                PosterRow(shows: shelf.titles)
                             }
-                            .focused($focusedEpisodeID, equals: episode.id)
                         }
+                        .focusSection()
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(52)
+            .padding(64)
         }
-        .task(id: revision) {
-            if episodes.isEmpty { await load() }
+        .background { TVBackdrop() }
+        .onChange(of: sources) { _, available in
+            if let filter, !available.contains(filter) { self.filter = nil }
+            if !request.query.isEmpty { search() }
         }
-        .fullScreenCover(item: $playingEpisode, onDismiss: { focusedEpisodeID = openedEpisodeID }) { episode in
-            EpisodePlaybackView(backend: backend, source: source, episode: episode) {
-                playingEpisode = nil
+        .task(id: request) {
+            let current = request
+            guard !current.query.isEmpty else { return }
+            await withTaskGroup(of: SearchResult.self) { group in
+                for provider in sources {
+                    group.addTask { await Self.fetch(provider, query: current.query) }
+                }
+                for await result in group {
+                    guard !Task.isCancelled, request == current else { return }
+                    results[result.provider] = result.shelf
+                }
             }
         }
     }
 
-    private var favoriteButton: some View {
-        let saved = library.contains(favoriteKey)
-        return VStack(alignment: .leading, spacing: 12) {
-            Button(saved ? "Remove Favorite" : "Add to Favorites", systemImage: saved ? "heart.fill" : "heart") {
-                favoriteError = nil
-                let entry = Anime(url: anime.url, title: detail?.title ?? anime.title,
-                                  description: nil, thumbnailURL: detail?.thumbnailURL ?? anime.thumbnailURL)
-                Task {
-                    do { try await library.toggle(entry, source: source) }
-                    catch { favoriteError = error.localizedDescription }
-                }
-            }
-            .disabled(!library.hasLoaded || library.pending.contains(favoriteKey))
+    private func search() {
+        let query = entered.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        results = [:]
+        request = Request(query: query)
+    }
 
-            if let error = favoriteError ?? library.loadError {
-                Text(error).foregroundStyle(.secondary)
-                if !library.hasLoaded {
-                    Button("Retry Favorites") { Task { await library.reload() } }
-                        .disabled(library.isLoading)
+    private func refresh(_ provider: AnimeProvider, request current: Request) async {
+        results[provider] = CatalogueShelf(loading: true)
+        let result = await Self.fetch(provider, query: current.query)
+        guard !Task.isCancelled, request == current else { return }
+        results[provider] = result.shelf
+    }
+
+    private nonisolated static func fetch(_ provider: AnimeProvider, query: String) async -> SearchResult {
+        let shelf: CatalogueShelf
+        do {
+            let result = try await NativeCatalogue(provider: provider).listing(query: query)
+            shelf = CatalogueShelf(titles: result.series)
+        } catch {
+            shelf = CatalogueShelf(error: error.localizedDescription)
+        }
+        return SearchResult(provider: provider, shelf: shelf)
+    }
+
+    private struct Request: Equatable {
+        var query = ""
+        let id = UUID()
+    }
+
+    private struct SearchResult: Sendable {
+        let provider: AnimeProvider
+        let shelf: CatalogueShelf
+    }
+}
+
+private struct ProviderGrid: View {
+    let provider: AnimeProvider
+    @State private var shows: [Series] = []
+    @State private var page = 1
+    @State private var hasMore = true
+    @State private var loading = true
+    @State private var error: String?
+    @State private var revision = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                Text(provider.name).font(.largeTitle.bold())
+                SeriesGrid(shows: shows)
+                if loading {
+                    ProgressView("Loading…")
+                } else if let error {
+                    Text(error).foregroundStyle(.secondary)
+                    Button("Retry") { revision += 1 }
+                } else if hasMore {
+                    Button("Load More") {
+                        page += 1
+                        revision += 1
+                    }
+                } else if shows.isEmpty {
+                    Text("No titles available.").foregroundStyle(.secondary)
                 }
             }
+            .padding(64)
         }
+        .background { TVBackdrop() }
+        .task(id: revision) { await load() }
     }
 
     private func load() async {
         loading = true
-        errorMessage = nil
-        async let fetchedDetail = try? backend.details(for: anime, source: source)
-
+        error = nil
         do {
-            let result = try await backend.episodes(for: anime, source: source)
+            let results = try await NativeCatalogue(provider: provider).listing(page: page)
             try Task.checkCancellation()
-            var ids = Set<String>()
-            episodes = result.filter { ids.insert($0.id).inserted }
+            var ids = Set(shows.map(\.id))
+            shows += results.series.filter { ids.insert($0.id).inserted }
+            hasMore = results.hasMore
         } catch {
             guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            self.error = error.localizedDescription
         }
         loading = false
-        let fetched = await fetchedDetail
-        if !Task.isCancelled { detail = fetched }
     }
 }
 
-private struct EpisodePlaybackView: View {
-    let backend: Miwayomi
-    let source: AnimeSource
-    let episode: Episode
-    let close: () -> Void
-    @State private var videos: [Playback] = []
-    @State private var errorMessage: String?
-    @State private var revision = 0
+struct SeriesScreen: View {
+    let series: Series
+    @EnvironmentObject private var library: LibraryStore
+    @AppStorage("frenchEdition") private var frenchEdition = LanguageVersion.vostfr.rawValue
+    @State private var details: SeriesDetails?
+    @State private var edition: Edition?
+    @State private var episodes: [SeriesEpisode] = []
+    @State private var detailError: String?
+    @State private var episodeError: String?
+    @State private var detailRevision = 0
+    @State private var episodeRevision = 0
+    @State private var loadingEpisodes = false
+    @State private var launch: EpisodeLaunch?
+    @State private var lastEpisodeID: String?
+    @State private var favoriteError = false
+    @FocusState private var episodeFocus: String?
+
+    private var shown: Series { details?.series ?? series }
 
     var body: some View {
-        Group {
-            if videos.isEmpty {
-                VStack(spacing: 28) {
-                    Text(episode.name).font(.title).accessibilityAddTraits(.isHeader)
-                    if let errorMessage {
-                        Text(errorMessage).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                HStack(alignment: .top, spacing: 44) {
+                    Artwork(url: shown.poster, tint: series.provider)
+                        .frame(width: 218, height: 314)
+                        .clipShape(.rect(cornerRadius: 16))
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(shown.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                        Text(series.provider.name).foregroundStyle(.secondary)
+                        Button(library.isFavorite(series) ? "Remove Favorite" : "Add to Favorites",
+                               systemImage: library.isFavorite(series) ? "heart.fill" : "heart") {
+                            favoriteError = !library.toggleFavorite(shown)
+                        }
+                        if favoriteError { Text("The favorites library is full.").foregroundStyle(.secondary) }
+                        if let summary = shown.synopsis { Text(summary).foregroundStyle(.secondary).lineLimit(5) }
+                    }
+                }
+                if let details, details.editions.count > 1 {
+                    Picker("Season and Edition", selection: $edition) {
+                        ForEach(details.editions) { option in
+                            Text("\(option.name) · \(option.language.label)").tag(Optional(option))
+                        }
+                    }
+                    .onChange(of: edition) { _, selected in
+                        if let selected { library.rememberEdition(selected, for: series) }
+                    }
+                }
+                Text("Episodes").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                episodeList
+            }
+            .padding(64)
+        }
+        .background { TVBackdrop() }
+        .task(id: detailRevision) { if details == nil { await loadDetails() } }
+        .task(id: EpisodeRequest(edition: edition, revision: episodeRevision)) { await loadEpisodes(edition) }
+        .fullScreenCover(item: $launch, onDismiss: { episodeFocus = lastEpisodeID }) { selected in
+            EpisodePlayer(launch: selected) { launch = nil }
+        }
+    }
+
+    @ViewBuilder private var episodeList: some View {
+        if let detailError {
+            Text(detailError).foregroundStyle(.secondary)
+            Button("Retry") { detailRevision += 1 }
+        } else if details == nil || loadingEpisodes {
+            ProgressView("Loading episodes…")
+        } else if let episodeError {
+            Text(episodeError).foregroundStyle(.secondary)
+            Button("Retry") { episodeRevision += 1 }
+        } else if episodes.isEmpty {
+            Text("No episodes are available.").foregroundStyle(.secondary)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(episodes) { episode in
+                    let state = library.progress(series, episode)
+                    HStack(spacing: 18) {
+                        Button {
+                            lastEpisodeID = episode.id
+                            launch = EpisodeLaunch(series: shown, episode: episode, queue: episodes)
+                        } label: {
+                            HStack {
+                                Text(episode.title)
+                                Spacer()
+                                if state?.watched == true {
+                                    Label("Watched", systemImage: "checkmark.circle.fill")
+                                } else if let fraction = state?.fraction {
+                                    ProgressView(value: fraction).frame(width: 125)
+                                }
+                            }
+                            .frame(maxWidth: 1050)
+                        }
+                        .focused($episodeFocus, equals: episode.id)
+                        Menu {
+                            Button(state?.watched == true ? "Mark Unwatched" : "Mark Watched") {
+                                let finished = state?.watched != true
+                                library.record(shown, episode, seconds: finished ? (state?.seconds ?? 0) : 0,
+                                               duration: state?.duration, watched: finished)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").accessibilityLabel("Options for \(episode.title)")
+                        }
+                    }
+                }
+            }
+            .focusSection()
+        }
+    }
+
+    private func loadDetails() async {
+        detailError = nil
+        do {
+            let result = try await NativeCatalogue(provider: series.provider).details(series)
+            try Task.checkCancellation()
+            details = result
+            let remembered = library.edition(for: series)
+            edition = result.editions.first { $0.id == remembered }
+                ?? result.editions.first { $0.language.rawValue == frenchEdition }
+                ?? result.editions.first
+        } catch {
+            guard !Task.isCancelled else { return }
+            detailError = error.localizedDescription
+        }
+    }
+
+    private func loadEpisodes(_ selected: Edition?) async {
+        guard let selected else { return }
+        if episodes.first?.edition == selected, episodeError == nil { return }
+        loadingEpisodes = true
+        episodeError = nil
+        episodes = []
+        do {
+            let result = try await NativeCatalogue(provider: series.provider).episodes(in: selected)
+            try Task.checkCancellation()
+            guard edition == selected else { return }
+            var ids = Set<String>()
+            episodes = result.filter { ids.insert($0.id).inserted }
+        } catch {
+            guard !Task.isCancelled, edition == selected else { return }
+            episodeError = error.localizedDescription
+        }
+        loadingEpisodes = false
+    }
+
+    private struct EpisodeRequest: Equatable {
+        let edition: Edition?
+        let revision: Int
+    }
+}
+
+struct EpisodeLaunch: Identifiable {
+    let id = UUID()
+    let series: Series
+    let episode: SeriesEpisode
+    var queue: [SeriesEpisode] = []
+
+    init(series: Series, episode: SeriesEpisode, queue: [SeriesEpisode] = []) {
+        self.series = series
+        self.episode = episode
+        self.queue = queue
+    }
+
+    init(saved: SavedEpisode) { self.init(series: saved.series, episode: saved.episode) }
+}
+
+struct EpisodePlayer: View {
+    let launch: EpisodeLaunch
+    let close: () -> Void
+    @EnvironmentObject private var library: LibraryStore
+    @AppStorage("autoplayNextEpisode") private var autoplay = false
+    @State private var current: SeriesEpisode?
+    @State private var queue: [SeriesEpisode] = []
+    @State private var videos: [Playback] = []
+    @State private var relay: MediaRelay?
+    @State private var error: String?
+    @State private var end = false
+    @State private var revision = 0
+    @State private var resumeAt: Double = 0
+
+    private var episode: SeriesEpisode { current ?? launch.episode }
+    private var next: SeriesEpisode? {
+        guard let index = queue.firstIndex(where: { $0.id == episode.id }), index + 1 < queue.count else { return nil }
+        return queue[index + 1]
+    }
+
+    var body: some View {
+        ZStack {
+            if videos.isEmpty || end {
+                VStack(spacing: 26) {
+                    Text(episode.title).font(.title.bold())
+                    if let error {
+                        Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("Retry") { revision += 1 }
+                    } else if end {
+                        Text("Episode finished").foregroundStyle(.secondary)
+                        if let next { Button("Play Next Episode") { advance(to: next) }.buttonStyle(.borderedProminent) }
                     } else {
                         ProgressView("Resolving streams…")
                     }
-                    HStack(spacing: 24) {
-                        if errorMessage != nil { Button("Retry") { revision += 1 } }
-                        Button("Close", action: close)
-                    }
+                    Button("Close", action: close)
                 }
                 .padding(56)
-                .frame(maxWidth: 1050)
+                .frame(maxWidth: 980)
                 .onExitCommand(perform: close)
             } else {
-                PlaybackView(videos: videos, close: close)
+                let playing = episode
+                PlaybackView(videos: videos, close: close, startAt: resumeAt,
+                             progress: { seconds, duration, finished in
+                    library.record(launch.series, playing, seconds: seconds, duration: duration, watched: finished ? true : nil)
+                }, ended: {
+                    if autoplay, let next { advance(to: next) } else { end = true }
+                })
+                .id(playing.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.black)
         .task(id: revision) { await load() }
+        .task {
+            if launch.queue.isEmpty {
+                queue = (try? await NativeCatalogue(provider: launch.series.provider).episodes(in: launch.episode.edition)) ?? []
+            } else {
+                queue = launch.queue
+            }
+        }
+    }
+
+    private func advance(to next: SeriesEpisode) {
+        videos = []
+        current = next
+        end = false
+        revision += 1
     }
 
     private func load() async {
-        errorMessage = nil
+        error = nil
+        let requested = episode
         do {
-            let streams = try await backend.streams(for: episode, source: source)
+            let result = try await NativeCatalogue(provider: launch.series.provider).playback(for: requested)
             try Task.checkCancellation()
-            videos = Stream.highestQualityFirst(streams).map {
-                backend.playback(for: $0, episode: episode, source: source)
+            guard episode.id == requested.id else { return }
+            let saved = library.progress(launch.series, requested)
+            resumeAt = saved?.watched == true ? 0 : saved?.seconds ?? 0
+            if result.contains(where: { !$0.requestHeaders.isEmpty }) {
+                let session = try MediaRelay()
+                try await session.start()
+                let local = await session.prepare(result)
+                try Task.checkCancellation()
+                guard episode.id == requested.id else { return }
+                relay = session
+                videos = local
+            } else {
+                relay = nil
+                videos = result
             }
-            if videos.isEmpty { errorMessage = "This source returned no compatible video streams for the episode." }
         } catch {
             guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            self.error = error.localizedDescription
         }
     }
 }
 
-struct AnimeCard: View {
+struct SeriesShelf: View {
     let title: String
-    let poster: URL?
-    var sourceName: String? = nil
+    let shows: [Series]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PosterView(url: poster)
-            Text(title)
-                .font(.callout.weight(.semibold))
-                .lineLimit(2, reservesSpace: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let sourceName {
-                Text(sourceName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 18) {
+            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            PosterRow(shows: shows)
+        }
+        .focusSection()
+    }
+}
+
+struct PosterRow: View {
+    let shows: [Series]
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 30) {
+                ForEach(shows) { show in
+                    SeriesLink(series: show).frame(width: 205)
+                }
             }
+            .padding(.vertical, 16)
+        }
+        .scrollClipDisabled()
+    }
+}
+
+struct SeriesGrid: View {
+    let shows: [Series]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), spacing: 34)], spacing: 36) {
+            ForEach(shows) { show in SeriesLink(series: show) }
         }
     }
 }
 
-private struct PosterView: View {
-    let url: URL?
+private struct SeriesLink: View {
+    let series: Series
 
     var body: some View {
-        Color.white.opacity(0.07)
-            .aspectRatio(2 / 3, contentMode: .fit)
-            .overlay {
+        NavigationLink {
+            SeriesScreen(series: series)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Artwork(url: series.poster, tint: series.provider)
+                    .aspectRatio(2 / 3, contentMode: .fit)
+                    .clipShape(.rect(cornerRadius: 16))
+                Text(series.title).font(.callout.bold()).lineLimit(2, reservesSpace: true)
+                Text(series.provider.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.card)
+    }
+}
+
+struct Artwork: View {
+    let url: URL?
+    let tint: AnimeProvider
+
+    var body: some View {
+        GeometryReader { frame in
+            ZStack {
+                LinearGradient(colors: [color.opacity(0.65), Color(red: 0.045, green: 0.065, blue: 0.13)],
+                               startPoint: .topTrailing, endPoint: .bottomLeading)
                 AsyncImage(url: url) { phase in
                     if let image = phase.image {
-                        GeometryReader { geometry in
-                            image.resizable().scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .clipped()
-                        }
+                        image.resizable().scaledToFill()
+                            .frame(width: frame.size.width, height: frame.size.height)
+                            .clipped()
                     } else {
-                        Image(systemName: "film").font(.title).foregroundStyle(.secondary)
+                        Image(systemName: "film").font(.title).foregroundStyle(.white.opacity(0.35))
                     }
                 }
             }
-            .clipShape(.rect(cornerRadius: 18))
-            .accessibilityHidden(true)
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+
+    private var color: Color {
+        switch tint {
+        case .animeKai: .blue
+        case .animePahe: .indigo
+        case .animeSama: .purple
+        }
     }
 }

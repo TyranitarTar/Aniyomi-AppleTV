@@ -6,6 +6,9 @@ import UIKit
 struct PlaybackView: View {
     let videos: [Playback]
     let close: () -> Void
+    var startAt: Double = 0
+    var progress: ((Double, Double?, Bool) -> Void)?
+    var ended: (() -> Void)?
     @State private var selectedStream = 0
     @State private var revision = 0
     @State private var failure: String?
@@ -14,7 +17,7 @@ struct PlaybackView: View {
     var body: some View {
         ZStack {
             NativePlayer(videos: videos, selectedStream: $selectedStream, revision: revision,
-                         failure: $failure, close: close)
+                         failure: $failure, close: close, startAt: startAt, progress: progress, ended: ended)
                 .ignoresSafeArea()
 
             if let failure {
@@ -61,9 +64,13 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let revision: Int
     @Binding var failure: String?
     let close: () -> Void
+    let startAt: Double
+    let progress: ((Double, Double?, Bool) -> Void)?
+    let ended: (() -> Void)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(videos: videos, selection: $selectedStream, failure: $failure, close: close)
+        Coordinator(videos: videos, selection: $selectedStream, failure: $failure, close: close,
+                    startAt: startAt, progress: progress, ended: ended)
     }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -89,11 +96,15 @@ private struct NativePlayer: UIViewControllerRepresentable {
         private let selection: Binding<Int>
         private let failure: Binding<String?>
         private let close: () -> Void
+        private let progress: ((Double, Double?, Bool) -> Void)?
+        private let ended: (() -> Void)?
         private let player = AVPlayer()
         private weak var controller: AVPlayerViewController?
         private var status: NSKeyValueObservation?
         private var speed: NSKeyValueObservation?
         private var stall: NSObjectProtocol?
+        private var completion: NSObjectProtocol?
+        private var clock: Any?
         private var captions: PlayerSubtitles?
         private var streamIndex: Int?
         private var revision = 0
@@ -101,11 +112,15 @@ private struct NativePlayer: UIViewControllerRepresentable {
         private var restoringPosition = false
         private var resume: (time: CMTime, playing: Bool)?
 
-        init(videos: [Playback], selection: Binding<Int>, failure: Binding<String?>, close: @escaping () -> Void) {
+        init(videos: [Playback], selection: Binding<Int>, failure: Binding<String?>, close: @escaping () -> Void,
+             startAt: Double, progress: ((Double, Double?, Bool) -> Void)?, ended: (() -> Void)?) {
             self.videos = videos
             self.selection = selection
             self.failure = failure
             self.close = close
+            self.progress = progress
+            self.ended = ended
+            if startAt.isFinite, startAt > 0 { resume = (CMTime(seconds: startAt, preferredTimescale: 600), true) }
         }
 
         func configure(_ controller: AVPlayerViewController) {
@@ -122,6 +137,12 @@ private struct NativePlayer: UIViewControllerRepresentable {
             }
             captions = PlayerSubtitles(controller: controller, player: player) { [weak self] in
                 self?.updateMenus()
+            }
+            if progress != nil {
+                clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 600),
+                                                       queue: .main) { [weak self] _ in
+                    Task { @MainActor in self?.saveProgress() }
+                }
             }
         }
 
@@ -166,10 +187,22 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 let reason = error?.localizedDescription ?? "The stream stopped before playback finished."
                 Task { @MainActor in self?.reportFailure(reason, for: item) }
             }
+            completion = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, player.currentItem === item else { return }
+                    saveProgress(finished: true)
+                    ended?()
+                }
+            }
             if resume == nil, shouldPlay { player.play() }
         }
 
         func stop() {
+            saveProgress(deferred: true)
+            if let clock { player.removeTimeObserver(clock) }
+            clock = nil
             PlaybackSpeedPreference.remember(player.defaultRate)
             speed?.invalidate()
             stopObservingItem()
@@ -182,6 +215,22 @@ private struct NativePlayer: UIViewControllerRepresentable {
             status?.invalidate()
             if let stall { NotificationCenter.default.removeObserver(stall) }
             stall = nil
+            if let completion { NotificationCenter.default.removeObserver(completion) }
+            completion = nil
+        }
+
+        private func saveProgress(finished: Bool = false, deferred: Bool = false) {
+            guard resume == nil, let item = player.currentItem,
+                  item.status == .readyToPlay, let progress else { return }
+            let seconds = item.currentTime().seconds
+            guard seconds.isFinite, seconds >= 0 else { return }
+            let secondsTotal = item.duration.seconds
+            let duration = secondsTotal.isFinite && secondsTotal > 0 ? secondsTotal : nil
+            if deferred {
+                Task { @MainActor in progress(seconds, duration, finished) }
+            } else {
+                progress(seconds, duration, finished)
+            }
         }
 
         private func updateStatus(_ status: AVPlayerItem.Status, for item: AVPlayerItem) {
@@ -240,12 +289,16 @@ private struct NativePlayer: UIViewControllerRepresentable {
 @MainActor
 private func selectEmbeddedSubtitles(in item: AVPlayerItem) async {
     guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible), !Task.isCancelled else { return }
+    guard PlaybackCaptionPreference.automatic else {
+        if group.allowsEmptySelection { item.select(nil, in: group) }
+        return
+    }
     let labels = group.options.map { option in
         let language = option.extendedLanguageTag ?? ""
         let forced = option.hasMediaCharacteristic(.containsOnlyForcedSubtitles) ? " forced" : ""
         return "\(option.displayName) \(language)\(forced)"
     }
-    if let index = SubtitleLanguagePreference.preferredOrder(for: labels).first {
+    if let index = SubtitleLanguagePreference.preferredOrder(for: labels, languages: PlaybackCaptionPreference.languages).first {
         item.select(group.options[index], in: group)
     }
 }
@@ -262,7 +315,7 @@ private final class PlayerSubtitles {
     private var task: Task<Void, Never>?
     private var selected: Int?
     private var timeline: SubtitleTimeline?
-    private var preference = Preference.automatic
+    private var preference: Preference = PlaybackCaptionPreference.automatic ? .automatic : .off
 
     private enum Preference {
         case automatic
@@ -285,7 +338,8 @@ private final class PlayerSubtitles {
 
     func setTracks(_ tracks: [PlaybackSubtitleTrack]) {
         self.tracks = tracks
-        var order = SubtitleLanguagePreference.preferredOrder(for: tracks.map(\.title))
+        var order = SubtitleLanguagePreference.preferredOrder(for: tracks.map(\.title),
+                                                              languages: PlaybackCaptionPreference.languages)
         switch preference {
         case .automatic:
             break
@@ -373,8 +427,10 @@ private final class PlayerSubtitles {
             guard let self else { return }
             for index in candidates {
                 do {
-                    let url = tracks[index].url
-                    let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 15))
+                    let track = tracks[index]
+                    var request = URLRequest(url: track.url, timeoutInterval: 15)
+                    track.requestHeaders.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+                    let (data, response) = try await URLSession.shared.data(for: request)
                     guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
                         throw SubtitleError.downloadFailed
                     }
