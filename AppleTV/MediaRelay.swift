@@ -41,7 +41,7 @@ final class MediaRelay: @unchecked Sendable {
     func start() async throws {
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }
-            connection.start(queue: queue)
+            connection.start(queue: self.queue)
             Task { await self.serve(connection) }
         }
         try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, Error>) in

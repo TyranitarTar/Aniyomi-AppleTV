@@ -105,7 +105,7 @@ struct SearchScreen: View {
             VStack(alignment: .leading, spacing: 30) {
                 Text("Search").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 HStack(spacing: 24) {
-                    TextField("Anime title", text: $entered).onSubmit(perform: search)
+                    TextField("Anime title", text: $entered).onSubmit { search() }
                     Button("Search", systemImage: "magnifyingglass", action: search)
                         .disabled(entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

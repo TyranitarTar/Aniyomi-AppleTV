@@ -191,9 +191,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, player.currentItem === item else { return }
-                    saveProgress(finished: true)
-                    ended?()
+                    guard let self, self.player.currentItem === item else { return }
+                    self.saveProgress(finished: true)
+                    self.ended?()
                 }
             }
             if resume == nil, shouldPlay { player.play() }
@@ -241,9 +241,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 restoringPosition = true
                 player.seek(to: resume.time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                     Task { @MainActor in
-                        guard let self, player.currentItem === item, !failed else { return }
+                        guard let self, self.player.currentItem === item, !self.failed else { return }
                         self.resume = nil
-                        if resume.playing { player.play() }
+                        if resume.playing { self.player.play() }
                     }
                 }
             }
@@ -266,9 +266,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
                     let title = duplicate ? "\(name) · Stream \(index + 1)" : name
                     return UIAction(title: title, state: streamIndex == index ? .on : .off) { [weak self] _ in
                         Task { @MainActor in
-                            guard let self, selection.wrappedValue != index else { return }
-                            failure.wrappedValue = nil
-                            selection.wrappedValue = index
+                            guard let self, self.selection.wrappedValue != index else { return }
+                            self.failure.wrappedValue = nil
+                            self.selection.wrappedValue = index
                         }
                     }
                 }
@@ -279,8 +279,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
             controller?.transportBarCustomMenuItems = menus
         }
 
-        func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
-            close()
+        nonisolated func playerViewControllerShouldDismiss(_ playerViewController: AVPlayerViewController) -> Bool {
+            Task { @MainActor [weak self] in self?.close() }
             return false
         }
     }
@@ -397,8 +397,8 @@ private final class PlayerSubtitles {
         let options = tracks.enumerated().map { index, track in
             UIAction(title: track.title, state: selected == index ? .on : .off) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, let currentIndex = tracks.firstIndex(of: track) else { return }
-                    select(currentIndex)
+                    guard let self, let currentIndex = self.tracks.firstIndex(of: track) else { return }
+                    self.select(currentIndex)
                 }
             }
         }
