@@ -10,7 +10,7 @@ Anime TV 0.3 is a standalone SwiftUI app for tvOS 17 and later. **Home**, **Brow
 
 ## Sources and playback
 
-The app ships with adapters for **AnimeKai**, **AnimePahe**, and **Anime-Sama** at `anime-sama.to`. A source can be disabled from Settings. The series screen shows the season and language editions returned by the source, including **VF** and **VOSTFR**. Only compatible HLS and MP4 streams returned by accessible player endpoints are supported in this build. The provider playback paths still need verification on a physical Apple TV.
+The app ships with adapters for **AnimeKai**, **AnimePahe**, and **Anime-Sama** at `anime-sama.to`. A source can be disabled from Settings. The series screen shows the season and language editions returned by the source, including **VF** and **VOSTFR**. The app reads compatible HLS and MP4 streams returned by accessible player endpoints, including HLS URLs embedded in AnimeKai's player responses. AnimePahe requests may be refused with HTTP 403.
 
 Home and Browse show a **Latest** shelf per source. Open **See All** to browse the latest episodes, switch to **Most Viewed** on AnimeKai, or sort Anime-Sama by title or AniList rating.
 
@@ -22,4 +22,4 @@ For the design and planned follow-ups, see the [standalone design](docs/standalo
 
 ## Third-party code
 
-The Apple TV target uses [SwiftSoup](https://github.com/scinfu/SwiftSoup) (MIT). AnimeKai's episode query encoding is adapted from [Yuzono's AnikotoTheme](https://github.com/yuzono/anime-extensions/tree/master/lib-multisrc/anikototheme) (Apache 2.0). Both licenses are included with the app.
+The Apple TV target uses [SwiftSoup](https://github.com/scinfu/SwiftSoup) (MIT). AnimeKai's request and player response formats are adapted from [Yuzono's AnikotoTheme](https://github.com/yuzono/anime-extensions/tree/master/lib-multisrc/anikototheme) (Apache 2.0). Both licenses are included with the app.

@@ -3,6 +3,9 @@ import Foundation
 import FoundationNetworking
 #endif
 import SwiftSoup
+#if os(tvOS) || canImport(CommonCrypto)
+import CommonCrypto
+#endif
 
 struct NativeCatalogue: Sendable {
     let provider: AnimeProvider
@@ -314,17 +317,33 @@ struct NativeCatalogue: Sendable {
             query["s"] = selector
         }
         let payload: KaiMedia = try await http.json(withQuery(source, query), headers: ajaxHeaders(url))
-        let playlists = payload.sources.compactMap { safeURL($0, relativeTo: url) }.filter(MediaLink.isPlayable)
+        var playlists = payload.sources.compactMap { safeURL($0, relativeTo: url) }.filter(MediaLink.isPlayable)
+        if playlists.isEmpty, let envelope = payload.envelope,
+           let file = KaiMediaEnvelope.playlist(in: envelope),
+           let playlist = safeURL(file, relativeTo: url), MediaLink.isPlayable(playlist) {
+            playlists = [playlist]
+        }
         if playlists.isEmpty {
-            if payload.encoded { throw SourceFailure.encodedPlayer }
+            if payload.envelope != nil { throw SourceFailure.encodedPlayer }
             return []
         }
-        let tracks = (payload.tracks ?? []).compactMap { track -> PlaybackSubtitleTrack? in
+        let candidates = (payload.tracks ?? []).compactMap { track -> PlaybackSubtitleTrack? in
             guard track.kind != "thumbnails", let title = track.label?.nonempty,
                   let file = safeURL(track.file, relativeTo: url) else { return nil }
             return PlaybackSubtitleTrack(title: title, url: file, requestHeaders: mediaHeaders(url))
         }
+        var languages = Set<String>()
+        let tracks = candidates.sorted { subtitleFormat($0.url) < subtitleFormat($1.url) }
+            .filter { languages.insert($0.title.lowercased()).inserted }
         return playlists.map { MediaLink(url: $0, label: label, headers: mediaHeaders(url), subtitles: tracks) }
+    }
+
+    private func subtitleFormat(_ url: URL) -> Int {
+        switch url.pathExtension.lowercased() {
+        case "vtt", "srt": 0
+        case "ass", "ssa": 1
+        default: 2
+        }
     }
 
     private func directMedia(_ doc: Document, page: URL, label: String) throws -> [MediaLink] {
@@ -389,7 +408,7 @@ enum SourceFailure: LocalizedError {
         switch self {
         case .changed: "The source returned an unexpected response. Try again later."
         case .noMedia: "The source did not return a stream this version can play."
-        case .encodedPlayer: "AnimeKai did not supply a direct playback URL. This episode requires its web player."
+        case .encodedPlayer: "AnimeKai returned a player response this version could not read."
         case .http(403): "The source refused the request (HTTP 403)."
         case .http(429): "This source is busy. Wait before retrying."
         case .http(let status): "The source returned HTTP \(status). Try again later."
@@ -424,7 +443,7 @@ private struct KaiServer: Decodable {
 }
 private struct KaiMedia: Decodable {
     let sources: [String]
-    let encoded: Bool
+    let envelope: String?
     let tracks: [Track]?
     enum CodingKeys: String, CodingKey { case sources, tracks, enc }
 
@@ -437,7 +456,7 @@ private struct KaiMedia: Decodable {
         } else {
             sources = []
         }
-        encoded = (try? payload.decode(String.self, forKey: .enc)).flatMap(\.nonempty) != nil
+        envelope = (try? payload.decode(String.self, forKey: .enc)).flatMap(\.nonempty)
         tracks = try? payload.decode([Track].self, forKey: .tracks)
     }
 
@@ -448,6 +467,43 @@ private struct KaiMedia: Decodable {
         let label: String?
         let kind: String?
     }
+}
+// Decode the playlist embedded in the provider's player response.
+// Based on Yuzono's AnikotoExtractor, covered by ThirdPartyLicenses.txt.
+private enum KaiMediaEnvelope {
+    static func playlist(in envelope: String) -> String? {
+        #if os(tvOS) || canImport(CommonCrypto)
+        guard envelope.utf8.count <= 64_000 else { return nil }
+        var base64 = envelope.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4)
+        let blockSize = Int(kCCBlockSizeAES128)
+        guard let input = Data(base64Encoded: base64), !input.isEmpty,
+              input.count.isMultiple(of: blockSize) else { return nil }
+        let keyText = Data("i?LMTAx0Q6,:}50U".utf8)
+        let key = keyText + Data(count: Int(kCCKeySizeAES256) - keyText.count)
+        let iv = Data("W0;27ToaUpl_P%'c".utf8)
+        let capacity = input.count + blockSize
+        var output = Data(count: capacity)
+        var length = 0
+        let result = output.withUnsafeMutableBytes { destination in
+            input.withUnsafeBytes { source in
+                key.withUnsafeBytes { keyBytes in
+                    iv.withUnsafeBytes { ivBytes in
+                        CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                                keyBytes.baseAddress, key.count, ivBytes.baseAddress,
+                                source.baseAddress, input.count, destination.baseAddress, capacity, &length)
+                    }
+                }
+            }
+        }
+        guard result == CCCryptorStatus(kCCSuccess) else { return nil }
+        return (try? JSONDecoder().decode(Payload.self, from: output.prefix(length)))?.file
+        #else
+        return nil
+        #endif
+    }
+
+    private struct Payload: Decodable { let file: String }
 }
 private struct PahePage<T: Decodable>: Decodable {
     let data: [T]
