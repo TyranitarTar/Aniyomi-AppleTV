@@ -14,6 +14,7 @@ struct Playback: Identifiable {
     var summary: String?
     var subtitles: [PlaybackSubtitleTrack] = []
     var requestHeaders: [String: String] = [:]
+    var unwrapPNGSegments = false
 
     static let demo = Playback(
         title: "Apple HLS Demo",

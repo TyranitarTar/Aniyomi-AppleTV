@@ -75,7 +75,7 @@ struct NativeCatalogue: Sendable {
         guard !videos.isEmpty else { throw SourceFailure.noMedia }
         return videos.map {
             Playback(title: episode.title, url: $0.url, streamTitle: $0.label, subtitles: $0.subtitles,
-                     requestHeaders: $0.headers)
+                     requestHeaders: $0.headers, unwrapPNGSegments: $0.unwrapPNGSegments)
         }
     }
 
@@ -335,7 +335,9 @@ struct NativeCatalogue: Sendable {
         var languages = Set<String>()
         let tracks = candidates.sorted { subtitleFormat($0.url) < subtitleFormat($1.url) }
             .filter { languages.insert($0.title.lowercased()).inserted }
-        return playlists.map { MediaLink(url: $0, label: label, headers: mediaHeaders(url), subtitles: tracks) }
+        return playlists.map {
+            MediaLink(url: $0, label: label, headers: mediaHeaders(url), subtitles: tracks, unwrapPNGSegments: true)
+        }
     }
 
     private func subtitleFormat(_ url: URL) -> Int {
@@ -421,6 +423,7 @@ private struct MediaLink {
     let label: String
     let headers: [String: String]
     var subtitles: [PlaybackSubtitleTrack] = []
+    var unwrapPNGSegments = false
 
     var height: Int { captures(#"(?i)\b(\d{3,4})p\b"#, in: label).first.flatMap { Int($0[1]) } ?? 0 }
 

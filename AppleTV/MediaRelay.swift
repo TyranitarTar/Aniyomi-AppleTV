@@ -1,16 +1,25 @@
 import Foundation
 
 enum HLSPlaylist {
-    static func rewrite(_ text: String, base: URL, route: (URL) -> URL) -> String {
+    static func rewrite(_ text: String, base: URL, route: (URL, Bool) -> URL) -> String {
         let attributes = try! NSRegularExpression(pattern: #"\bURI="([^"]+)""#)
-        func rewriteURI(_ raw: String) -> String {
+        func rewriteURI(_ raw: String, completeSegment: Bool = false) -> String {
             guard let url = sourceURL(raw, relativeTo: base) else { return raw }
-            return route(url).absoluteString
+            return route(url, completeSegment).absoluteString
         }
+        var timedSegment = false
+        var byteRange = false
         return text.components(separatedBy: .newlines).map { line in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { return line }
-            if !trimmed.hasPrefix("#") { return rewriteURI(trimmed) }
+            if !trimmed.hasPrefix("#") {
+                let updated = rewriteURI(trimmed, completeSegment: timedSegment && !byteRange)
+                timedSegment = false
+                byteRange = false
+                return updated
+            }
+            if trimmed.hasPrefix("#EXTINF:") { timedSegment = true }
+            if trimmed.hasPrefix("#EXT-X-BYTERANGE:") { byteRange = true }
             var rewritten = line
             let matches = attributes.matches(in: line, range: NSRange(line.startIndex..., in: line))
             for match in matches.reversed() {
@@ -19,6 +28,28 @@ enum HLSPlaylist {
             }
             return rewritten
         }.joined(separator: "\n")
+    }
+}
+
+enum PNGTransportStream {
+    static func packetOffset(in prefix: Data) -> Int? {
+        let bytes = Array(prefix)
+        func isPacketSequence(at index: Int) -> Bool {
+            [index, index + 188, index + 376].allSatisfy {
+                $0 + 3 < bytes.count && bytes[$0] == 0x47 && (bytes[$0 + 3] & 0x30) != 0
+            }
+        }
+        if isPacketSequence(at: 0) { return 0 }
+        guard bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { return nil }
+        var position = 8
+        while position + 12 <= bytes.count {
+            let length = bytes[position..<position + 4].reduce(0) { ($0 << 8) | Int($1) }
+            guard length <= bytes.count - position - 12 else { return nil }
+            let end = length == 0 && bytes[position + 4..<position + 8].elementsEqual([73, 69, 78, 68])
+            position += length + 12
+            if end { return (position..<bytes.count).first(where: isPacketSequence(at:)) }
+        }
+        return nil
     }
 }
 
@@ -69,7 +100,9 @@ final class MediaRelay: @unchecked Sendable {
         for video in videos {
             var video = video
             if !video.requestHeaders.isEmpty {
-                video.url = await registry.url(for: Route(url: video.url, headers: video.requestHeaders), port: port)
+                let route = Route(url: video.url, headers: video.requestHeaders,
+                                  unwrapPNGSegments: video.unwrapPNGSegments, completeSegment: false)
+                video.url = await registry.url(for: route, port: port)
             }
             result.append(video)
         }
@@ -95,7 +128,10 @@ final class MediaRelay: @unchecked Sendable {
             outgoing.httpMethod = incoming.method
             outgoing.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             route.headers.forEach { outgoing.setValue($0.value, forHTTPHeaderField: $0.key) }
-            if let range = incoming.range { outgoing.setValue(range, forHTTPHeaderField: "Range") }
+            let prepareTransportStream = route.unwrapPNGSegments && route.completeSegment
+            if !prepareTransportStream, let range = incoming.range {
+                outgoing.setValue(range, forHTTPHeaderField: "Range")
+            }
             let (bytes, response) = try await client.bytes(for: outgoing)
             guard let response = response as? HTTPURLResponse else { throw SourceFailure.changed }
             let mime = response.mimeType?.lowercased() ?? ""
@@ -109,7 +145,7 @@ final class MediaRelay: @unchecked Sendable {
                 guard let text = String(data: data, encoding: .utf8), text.hasPrefix("#EXTM3U"),
                       let port = listener.port?.rawValue else { throw SourceFailure.changed }
                 let base = response.url ?? route.url
-                let rewritten = await registry.playlist(text, at: base, headers: route.headers, port: port)
+                let rewritten = await registry.playlist(text, at: base, route: route, port: port)
                 let body = Data(rewritten.utf8)
                 let header = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n"
                     + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
@@ -118,17 +154,36 @@ final class MediaRelay: @unchecked Sendable {
                 return
             }
             let status = response.statusCode
+            let isWrapped = prepareTransportStream && status == 200 && mime == "image/png"
+            var iterator = bytes.makeAsyncIterator()
+            var initial = Data()
+            var originalOffset = 0
+            if isWrapped, incoming.method == "GET" {
+                while initial.count < 4096, let byte = try await iterator.next() { initial.append(byte) }
+                guard let offset = PNGTransportStream.packetOffset(in: initial) else { throw SourceFailure.changed }
+                originalOffset = offset
+                initial.removeFirst(offset)
+            }
             var header = "HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status))\r\nConnection: close\r\n"
             for name in ["Content-Length", "Content-Type", "Content-Range", "Accept-Ranges"] {
                 if let value = response.value(forHTTPHeaderField: name), !value.contains(where: \.isNewline) {
+                    if isWrapped {
+                        if name == "Content-Type" { header += "Content-Type: video/mp2t\r\n" }
+                        if name == "Content-Length", incoming.method == "GET", let length = Int64(value),
+                           length > Int64(originalOffset) {
+                            header += "Content-Length: \(length - Int64(originalOffset))\r\n"
+                        }
+                        continue
+                    }
                     header += "\(name): \(value)\r\n"
                 }
             }
             started = true
             try await send(Data((header + "\r\n").utf8), on: connection)
             if incoming.method == "HEAD" { return }
-            var chunk = Data(capacity: 65_536)
-            for try await byte in bytes {
+            var chunk = initial
+            chunk.reserveCapacity(65_536)
+            while let byte = try await iterator.next() {
                 chunk.append(byte)
                 if chunk.count >= 65_536 {
                     try await send(chunk, on: connection)
@@ -197,6 +252,8 @@ private final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
 private struct Route: Hashable, Sendable {
     let url: URL
     let headers: [String: String]
+    let unwrapPNGSegments: Bool
+    let completeSegment: Bool
 }
 
 private actor RelayRegistry {
@@ -207,7 +264,7 @@ private actor RelayRegistry {
 
     func url(for route: Route, port: UInt16) -> URL {
         if let existing = addresses[route] { return existing }
-        let suffix = route.url.pathExtension.lowercased()
+        let suffix = route.unwrapPNGSegments && route.completeSegment ? "ts" : route.url.pathExtension.lowercased()
         let ext = ["m3u8", "mp4", "m4v", "mov", "m4s", "ts", "aac", "vtt"].contains(suffix) ? ".\(suffix)" : ""
         let path = "/media/\(UUID().uuidString)\(ext)"
         let local = URL(string: "http://127.0.0.1:\(port)\(path)")!
@@ -216,9 +273,10 @@ private actor RelayRegistry {
         return local
     }
 
-    func playlist(_ text: String, at base: URL, headers: [String: String], port: UInt16) -> String {
-        HLSPlaylist.rewrite(text, base: base) { child in
-            url(for: Route(url: child, headers: headers), port: port)
+    func playlist(_ text: String, at base: URL, route: Route, port: UInt16) -> String {
+        HLSPlaylist.rewrite(text, base: base) { child, completeSegment in
+            url(for: Route(url: child, headers: route.headers, unwrapPNGSegments: route.unwrapPNGSegments,
+                           completeSegment: completeSegment), port: port)
         }
     }
 }

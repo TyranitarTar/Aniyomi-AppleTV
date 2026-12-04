@@ -16,7 +16,7 @@ Home and Browse show a **Latest** shelf per source. Open **See All** to browse t
 
 Open an episode to start playback. If a stream fails before playback begins, the player tries the remaining mirrors in order. **Quality** appears when the source returns multiple playable streams. The speed control remembers your choice between 1× and 3×. Available subtitles turn on automatically. Back returns to the episode list. At the end of an episode, use **Play Next Episode** or enable autoplay in Settings.
 
-The app uses a loopback media relay on the Apple TV for compatible streams that require request headers. Browsing, search, and playback require internet access. Local favorites and progress remain available offline.
+The app uses a loopback media relay on the Apple TV for compatible streams that require request headers. The relay presents AnimeKai's PNG-wrapped video segments to AVPlayer as MPEG transport streams. Browsing, search, and playback require internet access. Local favorites and progress remain available offline.
 
 For the design and planned follow-ups, see the [standalone design](docs/standalone-tvos-design.md). The Docker files in this repository support the prior Miwayomi client. Its last release is commit `e18fe94`.
 
