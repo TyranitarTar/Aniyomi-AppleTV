@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 25
 
     steps:
@@ -34,6 +34,7 @@ jobs:
             -sdk appletvos \
             -destination 'generic/platform=tvOS' \
             -derivedDataPath "$RUNNER_TEMP/AnimeTVBuild" \
+            ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build
