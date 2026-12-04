@@ -51,7 +51,7 @@ struct BrowseScreen: View {
                     Text("Enable a source in Settings to browse its catalogue.").foregroundStyle(.secondary)
                 }
                 ForEach(sources) { provider in
-                    SourceShelf(provider: provider, title: provider.name)
+                    SourceShelf(provider: provider)
                 }
             }
             .padding(64)
@@ -62,14 +62,13 @@ struct BrowseScreen: View {
 
 struct SourceShelf: View {
     let provider: AnimeProvider
-    let title: String
     @EnvironmentObject private var catalogue: CatalogueStore
 
     var body: some View {
         let shelf = catalogue.shelves[provider] ?? CatalogueShelf(loading: true)
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 24) {
-                Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("Latest on \(provider.name)").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text(provider.language).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 NavigationLink("See All") { ProviderGrid(provider: provider) }
@@ -203,11 +202,24 @@ private struct ProviderGrid: View {
     @State private var loading = true
     @State private var error: String?
     @State private var revision = 0
+    @State private var sort = CatalogueSort.latest
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Text(provider.name).font(.largeTitle.bold())
+                HStack(spacing: 30) {
+                    Text(provider.name).font(.largeTitle.bold())
+                    Spacer()
+                    if provider.catalogueSorts.count > 1 {
+                        Picker("Sort", selection: $sort) {
+                            ForEach(provider.catalogueSorts, id: \.self) { option in
+                                Text(option.label).tag(option)
+                            }
+                        }
+                    } else {
+                        Text(sort.label).foregroundStyle(.secondary)
+                    }
+                }
                 SeriesGrid(shows: shows)
                 if loading {
                     ProgressView("Loading…")
@@ -226,15 +238,23 @@ private struct ProviderGrid: View {
             .padding(64)
         }
         .background { TVBackdrop() }
+        .onChange(of: sort) {
+            shows = []
+            page = 1
+            hasMore = true
+            revision += 1
+        }
         .task(id: revision) { await load() }
     }
 
     private func load() async {
+        let requestedSort = sort
         loading = true
         error = nil
         do {
-            let results = try await NativeCatalogue(provider: provider).listing(page: page)
+            let results = try await NativeCatalogue(provider: provider).listing(page: page, order: requestedSort)
             try Task.checkCancellation()
+            guard sort == requestedSort else { return }
             var ids = Set(shows.map(\.id))
             shows += results.series.filter { ids.insert($0.id).inserted }
             hasMore = results.hasMore

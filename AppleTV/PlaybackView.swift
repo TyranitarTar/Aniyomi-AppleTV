@@ -102,6 +102,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
         private weak var controller: AVPlayerViewController?
         private var status: NSKeyValueObservation?
         private var speed: NSKeyValueObservation?
+        private var playing: NSKeyValueObservation?
+        private var startupTimeout: Task<Void, Never>?
         private var stall: NSObjectProtocol?
         private var completion: NSObjectProtocol?
         private var clock: Any?
@@ -111,6 +113,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
         private var failed = false
         private var restoringPosition = false
         private var resume: (time: CMTime, playing: Bool)?
+        private var mirrors = StartupMirrors()
 
         init(videos: [Playback], selection: Binding<Int>, failure: Binding<String?>, close: @escaping () -> Void,
              startAt: Double, progress: ((Double, Double?, Bool) -> Void)?, ended: (() -> Void)?) {
@@ -148,6 +151,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
 
         func loadStream(_ index: Int, revision: Int) {
             guard videos.indices.contains(index), streamIndex != index || self.revision != revision else { return }
+            if self.revision != revision { mirrors = StartupMirrors() }
             let video = videos[index]
             let position = resume?.time ?? player.currentTime()
             let shouldPlay = resume?.playing ?? (streamIndex == nil || failed || player.timeControlStatus != .paused)
@@ -180,6 +184,15 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 let status = item.status
                 Task { @MainActor in self?.updateStatus(status, for: item) }
             }
+            playing = player.observe(\.timeControlStatus, options: [.new]) { [weak self, weak item] player, _ in
+                guard player.timeControlStatus == .playing else { return }
+                Task { @MainActor in
+                    guard let self, let item, self.player.currentItem === item,
+                          self.streamIndex == self.selection.wrappedValue, !self.failed else { return }
+                    self.mirrors.stop()
+                    self.startupTimeout?.cancel()
+                }
+            }
             stall = NotificationCenter.default.addObserver(
                 forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
             ) { [weak self] notification in
@@ -194,6 +207,14 @@ private struct NativePlayer: UIViewControllerRepresentable {
                     guard let self, self.player.currentItem === item else { return }
                     self.saveProgress(finished: true)
                     self.ended?()
+                }
+            }
+            if shouldPlay, videos.count > 1, mirrors.isAutomatic {
+                startupTimeout = Task { [weak self, weak item] in
+                    do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                    guard let self, let item, self.player.currentItem === item, self.mirrors.isAutomatic,
+                          self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate || self.resume?.playing == true else { return }
+                    self.reportFailure("The stream took too long to start.", for: item)
                 }
             }
             if resume == nil, shouldPlay { player.play() }
@@ -213,6 +234,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
 
         private func stopObservingItem() {
             status?.invalidate()
+            playing?.invalidate()
+            startupTimeout?.cancel()
+            startupTimeout = nil
             if let stall { NotificationCenter.default.removeObserver(stall) }
             stall = nil
             if let completion { NotificationCenter.default.removeObserver(completion) }
@@ -250,9 +274,14 @@ private struct NativePlayer: UIViewControllerRepresentable {
         }
 
         private func reportFailure(_ reason: String, for item: AVPlayerItem) {
-            guard player.currentItem === item, streamIndex == selection.wrappedValue, !failed else { return }
+            guard player.currentItem === item, let streamIndex, streamIndex == selection.wrappedValue, !failed else { return }
             failed = true
+            startupTimeout?.cancel()
             player.pause()
+            if let next = mirrors.next(after: streamIndex, count: videos.count) {
+                selection.wrappedValue = next
+                return
+            }
             failure.wrappedValue = reason
         }
 
@@ -267,6 +296,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
                     return UIAction(title: title, state: streamIndex == index ? .on : .off) { [weak self] _ in
                         Task { @MainActor in
                             guard let self, self.selection.wrappedValue != index else { return }
+                            self.mirrors.stop()
                             self.failure.wrappedValue = nil
                             self.selection.wrappedValue = index
                         }

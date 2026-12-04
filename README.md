@@ -12,7 +12,9 @@ Anime TV 0.3 is a standalone SwiftUI app for tvOS 17 and later. **Home**, **Brow
 
 The app ships with adapters for **AnimeKai**, **AnimePahe**, and **Anime-Sama** at `anime-sama.to`. A source can be disabled from Settings. The series screen shows the season and language editions returned by the source, including **VF** and **VOSTFR**. Only compatible HLS and MP4 streams returned by accessible player endpoints are supported in this build. The provider playback paths still need verification on a physical Apple TV.
 
-Open an episode to start playback. **Quality** appears when the source returns multiple playable streams. The speed control remembers your choice between 1× and 3×. Available subtitles turn on automatically. Back returns to the episode list. At the end of an episode, use **Play Next Episode** or enable autoplay in Settings.
+Home and Browse show a **Latest** shelf per source. Open **See All** to browse the latest episodes, switch to **Most Viewed** on AnimeKai, or sort Anime-Sama by title or AniList rating.
+
+Open an episode to start playback. If a stream fails before playback begins, the player tries the remaining mirrors in order. **Quality** appears when the source returns multiple playable streams. The speed control remembers your choice between 1× and 3×. Available subtitles turn on automatically. Back returns to the episode list. At the end of an episode, use **Play Next Episode** or enable autoplay in Settings.
 
 The app uses a loopback media relay on the Apple TV for compatible streams that require request headers. Browsing, search, and playback require internet access. Local favorites and progress remain available offline.
 

@@ -13,6 +13,27 @@ enum AnimeProvider: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 
     var language: String { self == .animeSama ? "VF / VOSTFR" : "English subtitles" }
+
+    var catalogueSorts: [CatalogueSort] {
+        switch self {
+        case .animeKai: [.latest, .mostViewed]
+        case .animePahe: [.latest]
+        case .animeSama: [.latest, .alphabetical, .topRated]
+        }
+    }
+}
+
+enum CatalogueSort: String, Hashable, Sendable {
+    case latest, mostViewed, alphabetical, topRated
+
+    var label: String {
+        switch self {
+        case .latest: "Latest Episodes"
+        case .mostViewed: "Most Viewed"
+        case .alphabetical: "Title A–Z"
+        case .topRated: "Top Rated"
+        }
+    }
 }
 
 struct Series: Codable, Hashable, Identifiable, Sendable {

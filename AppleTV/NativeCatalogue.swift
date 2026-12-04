@@ -21,11 +21,11 @@ struct NativeCatalogue: Sendable {
         }
     }
 
-    func listing(query: String = "", page: Int = 1) async throws -> SourcePage {
+    func listing(query: String = "", page: Int = 1, order: CatalogueSort = .latest) async throws -> SourcePage {
         switch provider {
-        case .animeKai: try await kaiListing(query, page: page)
+        case .animeKai: try await kaiListing(query, page: page, order: order)
         case .animePahe: try await paheListing(query, page: page)
-        case .animeSama: try await samaListing(query, page: page)
+        case .animeSama: try await samaListing(query, page: page, order: order)
         }
     }
 
@@ -76,8 +76,8 @@ struct NativeCatalogue: Sendable {
         }
     }
 
-    private func kaiListing(_ query: String, page: Int) async throws -> SourcePage {
-        let path = query.isEmpty ? "most-viewed/" : "filter"
+    private func kaiListing(_ query: String, page: Int, order: CatalogueSort) async throws -> SourcePage {
+        let path = query.isEmpty ? (order == .mostViewed ? "most-viewed/" : "latest-updated/") : "filter"
         var params = ["page": String(page)]
         if !query.isEmpty { params["keyword"] = query }
         let url = endpoint(path, params)
@@ -132,6 +132,7 @@ struct NativeCatalogue: Sendable {
         try response.checkStatus()
         let document = try SwiftSoup.parseBodyFragment(response.result)
         var options: [MediaLink] = []
+        var requiresPlayer = false
         for server in try document.select("[data-link-id]:not(.download-icon)").prefix(8) {
             try Task.checkCancellation()
             let id = try server.attr("data-link-id")
@@ -139,9 +140,16 @@ struct NativeCatalogue: Sendable {
             let result: KaiServer? = try? await http.json(endpoint("ajax/server", ["get": id]), headers: ajaxHeaders(referer))
             guard let link = result.flatMap({ safeURL($0.result.url, relativeTo: base) }) else { continue }
             let name = try server.text().nonempty ?? "AnimeKai"
-            options += (try? await embedMedia(link, referer: referer, label: name, kai: true)) ?? []
+            do {
+                options += try await embedMedia(link, referer: referer, label: name, kai: true)
+            } catch SourceFailure.encodedPlayer {
+                requiresPlayer = true
+            } catch {
+                try Task.checkCancellation()
+            }
         }
         try Task.checkCancellation()
+        if options.isEmpty, requiresPlayer { throw SourceFailure.encodedPlayer }
         return options
     }
 
@@ -192,17 +200,34 @@ struct NativeCatalogue: Sendable {
         return result
     }
 
-    private func samaListing(_ query: String, page: Int) async throws -> SourcePage {
-        let url = endpoint("catalogue/", ["search": query, "page": String(page), "type[]": "Anime"])
+    private func samaListing(_ query: String, page: Int, order: CatalogueSort) async throws -> SourcePage {
+        if query.isEmpty, order == .latest {
+            guard page == 1 else { return SourcePage(series: [], hasMore: false) }
+            let doc = try await http.document(base)
+            guard let updates = try doc.select("#containerAjoutsAnimes").first() else { throw SourceFailure.changed }
+            let titles = try samaCards(updates.select(".as-carte[data-url]"))
+            return SourcePage(series: titles, hasMore: false)
+        }
+
+        var params = ["search": query, "page": String(page), "type[]": "Anime"]
+        if query.isEmpty { params["tri"] = order == .topRated ? "note" : "titre" }
+        let url = endpoint("catalogue/", params)
         let doc = try await http.document(url)
-        let titles = try doc.select("#list_catalog .as-carte[data-url]").compactMap { card -> Series? in
+        let titles = try samaCards(doc.select("#list_catalog .as-carte[data-url]"))
+        return SourcePage(series: titles, hasMore: try !doc.select("#list_pagination a[rel=next]").isEmpty())
+    }
+
+    private func samaCards(_ cards: Elements) throws -> [Series] {
+        var seen = Set<String>()
+        return try cards.compactMap { card -> Series? in
             guard let link = safeURL(try card.attr("data-url"), relativeTo: base, sameHost: true),
-                  link.pathComponents.count == 3, let title = try card.attr("data-nom").nonempty else { return nil }
+                  link.pathComponents.count == 3, link.pathComponents[1] == "catalogue",
+                  let title = try card.attr("data-nom").nonempty,
+                  seen.insert(link.lastPathComponent).inserted else { return nil }
             let image = try card.select(".as-carte-image img").first()
             return Series(provider: provider, key: link.lastPathComponent, title: title,
                           poster: try image.flatMap { try poster($0) }, page: link)
         }
-        return SourcePage(series: titles, hasMore: try !doc.select("#list_pagination a[rel=next]").isEmpty())
     }
 
     private func samaEditions(_ doc: Document, page: URL) throws -> [Edition] {
@@ -289,7 +314,9 @@ struct NativeCatalogue: Sendable {
             query["s"] = selector
         }
         let payload: KaiMedia = try await http.json(withQuery(source, query), headers: ajaxHeaders(url))
-        guard let raw = payload.sources, let playlist = safeURL(raw, relativeTo: url), MediaLink.isPlayable(playlist) else {
+        let playlists = payload.sources.compactMap { safeURL($0, relativeTo: url) }.filter(MediaLink.isPlayable)
+        if playlists.isEmpty {
+            if payload.encoded { throw SourceFailure.encodedPlayer }
             return []
         }
         let tracks = (payload.tracks ?? []).compactMap { track -> PlaybackSubtitleTrack? in
@@ -297,7 +324,7 @@ struct NativeCatalogue: Sendable {
                   let file = safeURL(track.file, relativeTo: url) else { return nil }
             return PlaybackSubtitleTrack(title: title, url: file, requestHeaders: mediaHeaders(url))
         }
-        return [MediaLink(url: playlist, label: label, headers: mediaHeaders(url), subtitles: tracks)]
+        return playlists.map { MediaLink(url: $0, label: label, headers: mediaHeaders(url), subtitles: tracks) }
     }
 
     private func directMedia(_ doc: Document, page: URL, label: String) throws -> [MediaLink] {
@@ -355,12 +382,14 @@ private struct SourceHTTP: Sendable {
 enum SourceFailure: LocalizedError {
     case changed
     case noMedia
+    case encodedPlayer
     case http(Int)
 
     var errorDescription: String? {
         switch self {
         case .changed: "The source returned an unexpected response. Try again later."
         case .noMedia: "The source did not return a stream this version can play."
+        case .encodedPlayer: "AnimeKai did not supply a direct playback URL. This episode requires its web player."
         case .http(403): "The source refused the request (HTTP 403)."
         case .http(429): "This source is busy. Wait before retrying."
         case .http(let status): "The source returned HTTP \(status). Try again later."
@@ -394,8 +423,26 @@ private struct KaiServer: Decodable {
     struct Link: Decodable { let url: String }
 }
 private struct KaiMedia: Decodable {
-    let sources: String?
+    let sources: [String]
+    let encoded: Bool
     let tracks: [Track]?
+    enum CodingKeys: String, CodingKey { case sources, tracks, enc }
+
+    init(from decoder: Decoder) throws {
+        let payload = try decoder.container(keyedBy: CodingKeys.self)
+        if let source = try? payload.decode(String.self, forKey: .sources) {
+            sources = [source]
+        } else if let entries = try? payload.decode([Source].self, forKey: .sources) {
+            sources = entries.compactMap(\.file)
+        } else {
+            sources = []
+        }
+        encoded = (try? payload.decode(String.self, forKey: .enc)).flatMap(\.nonempty) != nil
+        tracks = try? payload.decode([Track].self, forKey: .tracks)
+    }
+
+    private struct Source: Decodable { let file: String? }
+
     struct Track: Decodable {
         let file: String
         let label: String?

@@ -94,7 +94,7 @@ private struct HomeScreen: View {
                     .focusSection()
                 }
                 ForEach(sources) { provider in
-                    SourceShelf(provider: provider, title: provider.name)
+                    SourceShelf(provider: provider)
                 }
             }
             .padding(.horizontal, 72)

@@ -21,6 +21,19 @@ struct Playback: Identifiable {
     )
 }
 
+struct StartupMirrors {
+    private var attempted: Set<Int> = []
+    private(set) var isAutomatic = true
+
+    mutating func stop() { isAutomatic = false }
+
+    mutating func next(after index: Int, count: Int) -> Int? {
+        guard isAutomatic, (0..<count).contains(index) else { return nil }
+        attempted.insert(index)
+        return (0..<count).first { !attempted.contains($0) }
+    }
+}
+
 enum PlaybackSpeedPreference {
     static let rates: [Float] = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3]
     private static let key = "playbackSpeed"
