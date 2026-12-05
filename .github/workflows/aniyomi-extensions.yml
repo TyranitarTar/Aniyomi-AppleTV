@@ -39,8 +39,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.5'
-      - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+      - name: Verify the Android SDK on the runner
+        run: |
+          test -r "$ANDROID_HOME/platforms/android-34/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner"
       - name: Build debug extensions
         if: ${{ !inputs.release }}
         working-directory: aniyomi
