@@ -1,0 +1,91 @@
+name: Build Aniyomi extensions
+
+on:
+  pull_request:
+    paths:
+      - 'aniyomi/**'
+      - 'AppleTV/Assets.xcassets/FoxMark.imageset/Fox.png'
+      - 'AppleTV/ThirdPartyLicenses.txt'
+      - '.github/workflows/aniyomi-extensions.yml'
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      - 'aniyomi/**'
+      - 'AppleTV/Assets.xcassets/FoxMark.imageset/Fox.png'
+      - 'AppleTV/ThirdPartyLicenses.txt'
+      - '.github/workflows/aniyomi-extensions.yml'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Sign a release candidate with the repository key
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+      - name: Build debug extensions
+        if: ${{ !inputs.release }}
+        working-directory: aniyomi
+        run: gradle --no-daemon assembleDebug
+      - name: Build release extensions
+        if: ${{ inputs.release }}
+        working-directory: aniyomi
+        run: gradle --no-daemon assembleRelease
+      - name: Sign release extensions
+        if: ${{ inputs.release }}
+        working-directory: aniyomi
+        env:
+          ANIME_TV_KEYSTORE: ${{ secrets.ANIYOMI_SIGNING_KEY_BASE64 }}
+          ANIME_TV_KEYSTORE_PASSWORD: ${{ secrets.ANIYOMI_KEYSTORE_PASSWORD }}
+          ANIME_TV_KEY_ALIAS: ${{ secrets.ANIYOMI_KEY_ALIAS }}
+          ANIME_TV_KEY_PASSWORD: ${{ secrets.ANIYOMI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore="$(mktemp)"
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "${ANIME_TV_KEYSTORE:?Signing key is required}" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          for flavor in animeKai animeSama; do
+            directory="build/outputs/apk/$flavor/release"
+            input="$directory/aniyomi-$flavor-release-unsigned.apk"
+            aligned="$RUNNER_TEMP/$flavor-aligned.apk"
+            "$tools/zipalign" -f 4 "$input" "$aligned"
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "${ANIME_TV_KEY_ALIAS:?}" \
+              --ks-pass env:ANIME_TV_KEYSTORE_PASSWORD --key-pass env:ANIME_TV_KEY_PASSWORD \
+              --out "$directory/aniyomi-$flavor-release.apk" "$aligned"
+          done
+      - name: Assemble and verify the extension feed
+        working-directory: aniyomi
+        env:
+          BUILD_VARIANT: ${{ inputs.release && 'release' || 'debug' }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          python3 package_feed.py --aapt "$tools/aapt" --apksigner "$tools/apksigner" \
+            --output build/feed \
+            "build/outputs/apk/animeKai/$BUILD_VARIANT/aniyomi-animeKai-$BUILD_VARIANT.apk" \
+            "build/outputs/apk/animeSama/$BUILD_VARIANT/aniyomi-animeSama-$BUILD_VARIANT.apk"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.release && 'AnimeTV-Aniyomi-release-candidate' || 'AnimeTV-Aniyomi-debug' }}
+          path: aniyomi/build/feed
+          if-no-files-found: error
