@@ -19,6 +19,7 @@ struct NativeCatalogue: Sendable {
     private var base: URL {
         switch provider {
         case .animeKai: URL(string: "https://animekaitv.to/")!
+        case .animePaheNG: URL(string: "https://animepahe.ng/")!
         case .animePahe: URL(string: "https://animepahe.pw/")!
         case .animeSama: URL(string: "https://anime-sama.to/")!
         }
@@ -27,18 +28,31 @@ struct NativeCatalogue: Sendable {
     func listing(query: String = "", page: Int = 1, order: CatalogueSort = .latest) async throws -> SourcePage {
         switch provider {
         case .animeKai: try await kaiListing(query, page: page, order: order)
+        case .animePaheNG: try await paheNGListing(query, page: page)
         case .animePahe: try await paheListing(query, page: page)
         case .animeSama: try await samaListing(query, page: page, order: order)
         }
     }
 
     func details(_ title: Series) async throws -> SeriesDetails {
-        guard let page = safeURL(title.page?.absoluteString ?? "", relativeTo: base, sameHost: true) else {
+        guard var page = safeURL(title.page?.absoluteString ?? "", relativeTo: base, sameHost: true) else {
             throw SourceFailure.changed
         }
-        let doc = try await http.document(page)
+        let doc: Document
+        do {
+            doc = try await http.document(page)
+        } catch SourceFailure.http(404) where provider == .animePahe {
+            let matches = try await paheListing(title.title, page: 1)
+            guard let updated = matches.series.first(where: { $0.id == title.id })?.page, updated != page else {
+                throw SourceFailure.http(404)
+            }
+            page = updated
+            doc = try await http.document(page)
+        }
         var series = title
-        series.synopsis = try doc.text("div.desc, .anime-synopsis, #synopsis")
+        series.page = page
+        let synopsis = provider == .animePaheNG ? ".synp .entry-content" : "div.desc, .anime-synopsis, #synopsis, .anime-summary"
+        series.synopsis = try doc.text(synopsis)
             ?? doc.meta("description", attribute: "name")
         series.backdrop = try doc.meta("og:image").flatMap { safeURL($0, relativeTo: page) } ?? title.backdrop
         if provider == .animeSama {
@@ -50,6 +64,7 @@ struct NativeCatalogue: Sendable {
     func episodes(in edition: Edition) async throws -> [SeriesEpisode] {
         switch provider {
         case .animeKai: return try await kaiEpisodes(edition)
+        case .animePaheNG: return try await paheNGEpisodes(edition)
         case .animePahe: return try await paheEpisodes(edition)
         case .animeSama:
             let page = try await samaEpisodePage(edition.page)
@@ -67,6 +82,7 @@ struct NativeCatalogue: Sendable {
         let options: [MediaLink]
         switch provider {
         case .animeKai: options = try await kaiMedia(episode)
+        case .animePaheNG: options = try await paheNGMedia(episode)
         case .animePahe: options = try await paheMedia(episode)
         case .animeSama: options = try await samaMedia(episode)
         }
@@ -201,6 +217,54 @@ struct NativeCatalogue: Sendable {
         }
         try Task.checkCancellation()
         return result
+    }
+
+    private func paheNGListing(_ query: String, page: Int) async throws -> SourcePage {
+        let url = query.isEmpty
+            ? endpoint("series/", ["page": String(page), "status": "", "type": "", "order": "update"])
+            : endpoint(page > 1 ? "page/\(page)/" : "", ["s": query])
+        let doc = try await http.document(url)
+        let cards = try doc.select(".listupd article.bs .bsx > a[href]")
+        var seen = Set<String>()
+        let titles = try cards.compactMap { card -> Series? in
+            guard let page = safeURL(try card.attr("href"), relativeTo: base, sameHost: true),
+                  page.pathComponents.count == 3, page.pathComponents[1] == "series",
+                  let title = try card.attr("title").nonempty ?? card.text("h2"),
+                  seen.insert(page.lastPathComponent).inserted else { return nil }
+            let image = try card.select("img").first()
+            return Series(provider: provider, key: page.lastPathComponent, title: title,
+                          poster: try image.flatMap { try poster($0) }, page: page)
+        }
+        if query.isEmpty, titles.isEmpty { throw SourceFailure.changed }
+        let next = query.isEmpty ? ".hpage a.r" : ".pagination a.next"
+        return SourcePage(series: titles, hasMore: try !doc.select(next).isEmpty())
+    }
+
+    private func paheNGEpisodes(_ edition: Edition) async throws -> [SeriesEpisode] {
+        let doc = try await http.document(edition.page)
+        return try doc.select(".eplister li > a[href]").reversed().compactMap { item in
+            guard let page = safeURL(try item.attr("href"), relativeTo: base, sameHost: true),
+                  page.pathComponents.count == 2, let number = try item.text(".epl-num") else { return nil }
+            return SeriesEpisode(edition: edition, key: page.lastPathComponent, title: "Episode \(number)", page: page)
+        }
+    }
+
+    private func paheNGMedia(_ episode: SeriesEpisode) async throws -> [MediaLink] {
+        let doc = try await http.document(episode.page)
+        let direct = try directMedia(doc, page: episode.page, label: provider.name)
+        if !direct.isEmpty { return direct }
+        guard let frame = try doc.select("#pembed iframe[src]").first(),
+              let embed = safeURL(try frame.attr("src"), relativeTo: episode.page),
+              embed.host == "www.blogger.com", embed.path == "/video.g" else { return [] }
+        let player = try await http.document(embed, headers: ["Referer": episode.page.absoluteString])
+        guard let wizard = try player.select("c-wiz[data-p]").first(),
+              let formats = try BloggerMedia.formats(in: wizard.attr("data-p")) else { return [] }
+        return formats.compactMap { format in
+            guard format.mimeType.hasPrefix("video/mp4"),
+                  let url = safeURL(format.url, relativeTo: embed),
+                  url.host?.hasSuffix(".googlevideo.com") == true, url.path == "/videoplayback" else { return nil }
+            return MediaLink(url: url, label: format.qualityLabel, headers: [:])
+        }
     }
 
     private func samaListing(_ query: String, page: Int, order: CatalogueSort) async throws -> SourcePage {
@@ -370,7 +434,7 @@ struct NativeCatalogue: Sendable {
     }
 
     private func endpoint(_ path: String, _ query: [String: String] = [:]) -> URL {
-        withQuery(URL(string: path, relativeTo: base)!.absoluteURL, query)
+        withQuery(path.isEmpty ? base : URL(string: path, relativeTo: base)!.absoluteURL, query)
     }
 }
 
@@ -394,6 +458,11 @@ private struct SourceHTTP: Sendable {
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw SourceFailure.changed }
+        if http.statusCode == 403, http.mimeType == "text/html",
+           http.value(forHTTPHeaderField: "cf-mitigated") == "challenge"
+                || data.prefix(16_384).range(of: Data("data-translate=\"block_headline\"".utf8)) != nil {
+            throw SourceFailure.accessBlocked
+        }
         guard (200..<300).contains(http.statusCode) else { throw SourceFailure.http(http.statusCode) }
         guard data.count <= 5_000_000 else { throw SourceFailure.changed }
         return data
@@ -404,6 +473,7 @@ enum SourceFailure: LocalizedError {
     case changed
     case noMedia
     case encodedPlayer
+    case accessBlocked
     case http(Int)
 
     var errorDescription: String? {
@@ -411,6 +481,7 @@ enum SourceFailure: LocalizedError {
         case .changed: "The source returned an unexpected response. Try again later."
         case .noMedia: "The source did not return a stream this version can play."
         case .encodedPlayer: "AnimeKai returned a player response this version could not read."
+        case .accessBlocked: "The source’s access protection blocked this request (HTTP 403)."
         case .http(403): "The source refused the request (HTTP 403)."
         case .http(429): "This source is busy. Wait before retrying."
         case .http(let status): "The source returned HTTP \(status). Try again later."
@@ -519,6 +590,22 @@ private struct PaheTitle: Decodable {
     let session: String
     let poster: String?
     let snapshot: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, session, poster, snapshot
+        case animeID = "anime_id"
+        case animeTitle = "anime_title"
+        case animeSession = "anime_session"
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decodeIfPresent(Int.self, forKey: .animeID) ?? fields.decode(Int.self, forKey: .id)
+        title = try fields.decodeIfPresent(String.self, forKey: .animeTitle) ?? fields.decode(String.self, forKey: .title)
+        session = try fields.decodeIfPresent(String.self, forKey: .animeSession) ?? fields.decode(String.self, forKey: .session)
+        poster = try fields.decodeIfPresent(String.self, forKey: .poster)
+        snapshot = try fields.decodeIfPresent(String.self, forKey: .snapshot)
+    }
 }
 private struct PaheEpisode: Decodable {
     let session: String
@@ -531,6 +618,26 @@ private struct PaheEpisode: Decodable {
             ?? (try? values.decode(Int.self, forKey: .episode)).map(String.init)
             ?? (try? values.decode(Double.self, forKey: .episode)).map { String($0) }
             ?? ""
+    }
+}
+private struct BloggerMedia: Decodable {
+    struct Format: Decodable {
+        let mimeType: String
+        let qualityLabel: String
+        let url: String
+    }
+
+    private struct StreamingData: Decodable { let formats: [Format] }
+    private let streamingData: StreamingData
+
+    static func formats(in data: String) throws -> [Format]? {
+        guard data.hasPrefix("%.@.") else { return nil }
+        // Blogger's data-p starts with a marker in place of the outer JSON array's opening bracket.
+        let json = Data(("[" + data.dropFirst(4)).utf8)
+        guard let fields = try JSONSerialization.jsonObject(with: json) as? [Any],
+              fields.indices.contains(7), let player = fields[7] as? [Any], player.indices.contains(7),
+              let payload = player[7] as? String else { return nil }
+        return try JSONDecoder().decode(Self.self, from: Data(payload.utf8)).streamingData.formats
     }
 }
 private struct SamaEpisodePage {
@@ -603,8 +710,11 @@ private func unpackPlayerScript(_ text: String) -> [String] {
     }
 }
 
-private extension Document {
+private extension Element {
     func text(_ selector: String) throws -> String? { try select(selector).first()?.text().nonempty }
+}
+
+private extension Document {
     func meta(_ property: String, attribute: String = "property") throws -> String? {
         try select("meta[\(attribute)=\(property)]").first()?.attr("content").nonempty
     }

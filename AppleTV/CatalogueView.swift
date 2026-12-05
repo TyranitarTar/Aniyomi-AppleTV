@@ -613,7 +613,7 @@ struct Artwork: View {
     private var color: Color {
         switch tint {
         case .animeKai: .blue
-        case .animePahe: .indigo
+        case .animePahe, .animePaheNG: .indigo
         case .animeSama: .purple
         }
     }

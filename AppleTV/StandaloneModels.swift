@@ -1,12 +1,13 @@
 import Foundation
 
 enum AnimeProvider: String, CaseIterable, Codable, Identifiable, Sendable {
-    case animeKai, animePahe, animeSama
+    case animeKai, animePaheNG, animePahe, animeSama
 
     var id: String { rawValue }
     var name: String {
         switch self {
         case .animeKai: "AnimeKai"
+        case .animePaheNG: "AnimePahe.ng"
         case .animePahe: "AnimePahe"
         case .animeSama: "Anime-Sama"
         }
@@ -17,7 +18,7 @@ enum AnimeProvider: String, CaseIterable, Codable, Identifiable, Sendable {
     var catalogueSorts: [CatalogueSort] {
         switch self {
         case .animeKai: [.latest, .mostViewed]
-        case .animePahe: [.latest]
+        case .animePahe, .animePaheNG: [.latest]
         case .animeSama: [.latest, .alphabetical, .topRated]
         }
     }
