@@ -175,8 +175,14 @@ private struct SettingsScreen: View {
     @AppStorage("autoplayNextEpisode") private var autoplay = false
     @AppStorage("subtitleLanguage") private var subtitleLanguage = "device"
     @AppStorage("showSubtitlesAutomatically") private var automaticSubtitles = true
+    @AppStorage(SubtitleTranslationPreference.urlKey) private var translationAddress = SubtitleTranslationPreference.defaultURL
+    @AppStorage(SubtitleTranslationPreference.presetKey) private var translationPreset = SubtitleTranslationPreset.balanced
+    @AppStorage(SubtitleTranslationPreference.automaticKey) private var translateAutomatically = false
+    @AppStorage(SubtitleTranslationPreference.englishFallbackKey) private var showEnglishWhileWaiting = true
     @Environment(\.dismiss) private var dismiss
     @State private var demo = false
+    @State private var translationStatus: String?
+    @State private var checkingTranslation = false
 
     var body: some View {
         ScrollView {
@@ -198,6 +204,24 @@ private struct SettingsScreen: View {
                     Text("English").tag("en")
                     Text("French").tag("fr")
                 }
+                Text("Danish Translation").font(.title2.bold())
+                TextField("Miwayomi server URL", text: $translationAddress)
+                    .accessibilityLabel("Miwayomi server URL")
+                    .onChange(of: translationAddress) { _, _ in translationStatus = nil }
+                HStack(spacing: 24) {
+                    Button("Check Translator", action: checkTranslator)
+                        .disabled(checkingTranslation)
+                    if let translationStatus {
+                        Text(translationStatus).foregroundStyle(.secondary)
+                    }
+                }
+                Picker("Default translation preset", selection: $translationPreset) {
+                    ForEach(SubtitleTranslationPreset.allCases) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                Toggle("Automatically translate English subtitles to Danish", isOn: $translateAutomatically)
+                Toggle("Show English while translation catches up", isOn: $showEnglishWhileWaiting)
                 HStack(spacing: 24) {
                     Button("Play HLS Demo", systemImage: "play.fill") { demo = true }
                     Button("Done") { dismiss() }
@@ -212,6 +236,23 @@ private struct SettingsScreen: View {
         .background { TVBackdrop() }
         .fullScreenCover(isPresented: $demo) {
             PlaybackView(videos: [.demo], close: { demo = false })
+        }
+    }
+
+    private func checkTranslator() {
+        guard let service = SubtitleTranslationService(address: translationAddress) else {
+            translationStatus = "Enter a valid server URL."
+            return
+        }
+        let address = translationAddress
+        translationStatus = "Checking…"
+        checkingTranslation = true
+        Task {
+            let ready = await service.isReady()
+            checkingTranslation = false
+            if address == translationAddress {
+                translationStatus = ready ? "Local Hy-MT3 translator ready." : "Translator unavailable."
+            }
         }
     }
 

@@ -1,6 +1,10 @@
 # Danish subtitles in Miwayomi
 
-Miwayomi `0.2.9-repair.4` adds local English-to-Danish translation to the browser player. Choose **Danish (translated)** in **Subtitles** on episodes with an English text track. **Translation quality** applies to the current episode. Open the gear menu and go to **Subtitles** to set the default for future episodes, enable automatic Danish translation, or change whether English appears while translation catches up. These choices are saved in the browser.
+Miwayomi `0.2.9-repair.4` and Anime TV `0.3.3` share the same local English-to-Danish translator. Choose **Danish (translated)** on episodes with an English text track. The **Translation Quality** selection applies to the current episode.
+
+On Apple TV, open **Settings → Danish Translation** to check the Miwayomi server address, choose a default preset, or enable automatic Danish subtitles. The default server is `http://192.168.1.80:4567`. In the player, open **Source Subtitles → Danish (translated)** to enable translation for the current episode. The **Translation Quality** menu then appears in the player controls.
+
+In the browser, open **Settings → Subtitles** to change the default and automatic translation settings. Choose **Danish (translated)** in the player's **Subtitles** control. Settings are saved separately on Apple TV and in each browser.
 
 | Preset | Processing |
 |---|---|
@@ -8,7 +12,7 @@ Miwayomi `0.2.9-repair.4` adds local English-to-Danish translation to the browse
 | Proofread | One draft followed by a bilingual proofreading pass. |
 | Max | Two drafts followed by a comparison and correction pass. |
 
-All three presets use the same local `Hy-MT3-7B-Q4_K_M.gguf` model. Cue timings stay in the browser. Miwayomi sends a small batch of subtitle text to the model as playback moves through the episode. When the translator is unavailable, the player shows the source subtitles.
+All three presets use the same local `Hy-MT3-7B-Q4_K_M.gguf` model. The player keeps the original cue timestamps and sends batches of subtitle text ahead of playback. Both players can show English while Danish is being prepared and fall back to English if the translator is unavailable.
 
 ## Start the translator on Windows
 

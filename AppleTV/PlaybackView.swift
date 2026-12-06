@@ -306,6 +306,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
                                     options: .singleSelection, children: options))
             }
             if let menu = captions?.menu { menus.append(menu) }
+            if let menu = captions?.translationMenu { menus.append(menu) }
             controller?.transportBarCustomMenuItems = menus
         }
 
@@ -345,12 +346,28 @@ private final class PlayerSubtitles {
     private var task: Task<Void, Never>?
     private var selected: Int?
     private var timeline: SubtitleTimeline?
-    private var preference: Preference = PlaybackCaptionPreference.automatic ? .automatic : .off
+    private var preference: Preference = PlaybackCaptionPreference.automatic
+        ? (SubtitleTranslationPreference.automatic ? .danish : .automatic) : .off
+    private var translationPreset = SubtitleTranslationPreference.preset
+    private var translationBuffer: SubtitleTranslationBuffer?
+    private var translationTask: Task<Void, Never>?
+    private var retryTranslationAfter = Date.distantPast
+    private var translationUnavailable = false
 
     private enum Preference {
         case automatic
         case off
         case track(String)
+        case danish
+    }
+
+    private var englishTrackIndex: Int? {
+        tracks.firstIndex { SubtitleLanguagePreference.isEnglish($0.title) }
+    }
+
+    private var isDanish: Bool {
+        guard case .danish = preference, let selected, tracks.indices.contains(selected) else { return false }
+        return SubtitleLanguagePreference.isEnglish(tracks[selected].title)
     }
 
     init(controller: AVPlayerViewController, player: AVPlayer, menuChanged: @escaping () -> Void) {
@@ -375,6 +392,11 @@ private final class PlayerSubtitles {
             break
         case .off:
             order = []
+        case .danish:
+            if let index = englishTrackIndex {
+                order.removeAll { $0 == index }
+                order.insert(index, at: 0)
+            }
         case .track(let title):
             if let index = tracks.firstIndex(where: { $0.title == title }) {
                 order.removeAll { $0 == index }
@@ -389,6 +411,7 @@ private final class PlayerSubtitles {
 
     func stop() {
         task?.cancel()
+        clearTranslation()
         if let clock { player.removeTimeObserver(clock) }
         clock = nil
         background.removeFromSuperview()
@@ -425,15 +448,37 @@ private final class PlayerSubtitles {
             Task { @MainActor in self?.select(nil) }
         }
         let options = tracks.enumerated().map { index, track in
-            UIAction(title: track.title, state: selected == index ? .on : .off) { [weak self] _ in
+            UIAction(title: track.title, state: selected == index && !isDanish ? .on : .off) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, let currentIndex = self.tracks.firstIndex(of: track) else { return }
                     self.select(currentIndex)
                 }
             }
         }
+        var choices = [off] + options
+        if englishTrackIndex != nil {
+            choices.append(UIAction(title: "Danish (translated)", state: isDanish ? .on : .off) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, let index = self.englishTrackIndex else { return }
+                    self.preference = .danish
+                    self.load([index], automatically: false)
+                }
+            })
+        }
         return UIMenu(title: "Source Subtitles", image: UIImage(systemName: "captions.bubble"),
-                      options: .singleSelection, children: [off] + options)
+                      options: .singleSelection, children: choices)
+    }
+
+    var translationMenu: UIMenu? {
+        guard isDanish else { return nil }
+        let presets = SubtitleTranslationPreset.allCases.map { preset in
+            UIAction(title: preset.title, state: preset == translationPreset ? .on : .off) { [weak self] _ in
+                Task { @MainActor in self?.setTranslationPreset(preset) }
+            }
+        }
+        let status = translationUnavailable ? "Translator unavailable · English fallback" : translationPreset.title
+        return UIMenu(title: "Translation Quality", subtitle: status, image: UIImage(systemName: "character.bubble"),
+                      options: .singleSelection, children: presets)
     }
 
     private func select(_ index: Int?) {
@@ -448,6 +493,7 @@ private final class PlayerSubtitles {
 
     private func load(_ candidates: [Int], automatically: Bool) {
         task?.cancel()
+        clearTranslation()
         selected = candidates.first
         timeline = nil
         updateCaption()
@@ -474,6 +520,7 @@ private final class PlayerSubtitles {
                     guard !Task.isCancelled else { return }
                     selected = index
                     timeline = cues
+                    if isDanish { translationBuffer = SubtitleTranslationBuffer(timeline: cues) }
                     updateCaption()
                     menuChanged()
                     return
@@ -500,8 +547,68 @@ private final class PlayerSubtitles {
         if background.superview == nil, let overlay = controller?.contentOverlayView {
             configureCaption(in: overlay)
         }
-        let text = timeline?.text(at: player.currentTime().seconds)
+        let seconds = player.currentTime().seconds
+        let text = timeline?.text(at: seconds, translations: translationBuffer?.translations ?? [:],
+                                  showOriginal: translationBuffer == nil || translationUnavailable
+                                    || SubtitleTranslationPreference.englishFallback)
         if caption.text != text { caption.text = text }
         background.isHidden = text == nil
+        translateAhead(at: seconds)
+    }
+
+    private func setTranslationPreset(_ preset: SubtitleTranslationPreset) {
+        guard isDanish, translationPreset != preset else { return }
+        translationPreset = preset
+        clearTranslation()
+        if let timeline { translationBuffer = SubtitleTranslationBuffer(timeline: timeline) }
+        updateCaption()
+        menuChanged()
+    }
+
+    private func clearTranslation() {
+        translationTask?.cancel()
+        translationTask = nil
+        translationBuffer = nil
+        retryTranslationAfter = .distantPast
+        translationUnavailable = false
+    }
+
+    private func translateAhead(at seconds: Double) {
+        guard translationTask == nil, Date.now >= retryTranslationAfter,
+              let batch = translationBuffer?.next(at: seconds) else { return }
+        guard let service = SubtitleTranslationService(address: SubtitleTranslationPreference.url) else {
+            translationFailed()
+            return
+        }
+        let preset = translationPreset
+        translationTask = Task { [weak self] in
+            do {
+                let result = try await service.translate(batch, preset: preset)
+                guard !Task.isCancelled, let self else { return }
+                translationTask = nil
+                translationBuffer?.accept(result, for: batch)
+                if translationUnavailable {
+                    translationUnavailable = false
+                    menuChanged()
+                }
+                updateCaption()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                translationTask = nil
+                if let failure = error as? SubtitleTranslationService.Failure, case .busy = failure {
+                    retryTranslationAfter = .now.addingTimeInterval(1.5)
+                } else {
+                    translationFailed()
+                }
+            }
+        }
+    }
+
+    private func translationFailed() {
+        retryTranslationAfter = .now.addingTimeInterval(10)
+        guard !translationUnavailable else { return }
+        translationUnavailable = true
+        menuChanged()
+        updateCaption()
     }
 }

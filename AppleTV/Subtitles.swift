@@ -1,6 +1,15 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum SubtitleLanguagePreference {
+    static func isEnglish(_ label: String) -> Bool {
+        let words = Set(normalize(label).split(separator: " "))
+        return !words.isDisjoint(with: ["en", "eng", "english"])
+            && words.isDisjoint(with: ["signs", "songs", "forced"])
+    }
+
     static func preferredOrder(for labels: [String], languages: [String] = Locale.preferredLanguages) -> [Int] {
         let languageNames = (languages + ["en"]).map { language in
             let code = language.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? language
@@ -31,7 +40,7 @@ enum SubtitleLanguagePreference {
 }
 
 struct SubtitleTimeline {
-    private let cues: [Cue]
+    let cues: [Cue]
     private let latestEnd: [Double]
 
     init(data: Data) throws {
@@ -53,7 +62,7 @@ struct SubtitleTimeline {
         }
     }
 
-    func text(at seconds: Double) -> String? {
+    func text(at seconds: Double, translations: [Int: String] = [:], showOriginal: Bool = true) -> String? {
         guard seconds.isFinite, seconds >= 0 else { return nil }
         var lower = 0
         var upper = cues.count
@@ -64,7 +73,13 @@ struct SubtitleTimeline {
         var index = lower - 1
         var visible: [String] = []
         while index >= 0 && latestEnd[index] > seconds {
-            if cues[index].end > seconds { visible.append(cues[index].text) }
+            if cues[index].end > seconds {
+                if let translated = translations[index] {
+                    visible.append(translated)
+                } else if showOriginal {
+                    visible.append(cues[index].text)
+                }
+            }
             index -= 1
         }
         guard !visible.isEmpty else { return nil }
@@ -139,10 +154,136 @@ struct SubtitleTimeline {
         return entities.reduce(stripped) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
 
-    private struct Cue {
+    struct Cue {
         let start: Double
         let end: Double
         let text: String
+    }
+}
+
+enum SubtitleTranslationPreset: String, CaseIterable, Identifiable, Codable {
+    case balanced, proofread, max
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+enum SubtitleTranslationPreference {
+    static let defaultURL = "http://192.168.1.80:4567"
+    static let urlKey = "subtitleTranslationURL"
+    static let presetKey = "subtitleTranslationPreset"
+    static let automaticKey = "translateSubtitlesAutomatically"
+    static let englishFallbackKey = "showEnglishWhileTranslating"
+
+    static var url: String { UserDefaults.standard.string(forKey: urlKey) ?? defaultURL }
+    static var preset: SubtitleTranslationPreset {
+        UserDefaults.standard.string(forKey: presetKey).flatMap(SubtitleTranslationPreset.init(rawValue:)) ?? .balanced
+    }
+    static var automatic: Bool { UserDefaults.standard.bool(forKey: automaticKey) }
+    static var englishFallback: Bool { UserDefaults.standard.object(forKey: englishFallbackKey) as? Bool ?? true }
+}
+
+struct SubtitleTranslationService {
+    let endpoint: URL
+
+    init?(address: String) {
+        let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = input.contains("://") ? input : "http://" + input
+        guard let components = URLComponents(string: base),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil, components.query == nil, components.fragment == nil,
+              let url = components.url else { return nil }
+        endpoint = url.appendingPathComponent("api/v1/subtitle-translation")
+    }
+
+    func isReady() async -> Bool {
+        let request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func translate(_ batch: SubtitleTranslationBuffer.Batch, preset: SubtitleTranslationPreset) async throws -> [String?] {
+        var request = URLRequest(url: endpoint, timeoutInterval: 170)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Request(preset: preset, before: batch.before,
+                                                           cues: batch.cues, after: batch.after))
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw Failure.unavailable }
+        if status == 429 { throw Failure.busy }
+        guard status == 200 else { throw Failure.unavailable }
+        let result = try JSONDecoder().decode(Response.self, from: data).cues
+        guard result.count == batch.cues.count else { throw Failure.unavailable }
+        return result
+    }
+
+    enum Failure: Error { case busy, unavailable }
+    private struct Request: Encodable {
+        let preset: SubtitleTranslationPreset
+        let before: [String]
+        let cues: [String]
+        let after: [String]
+    }
+    private struct Response: Decodable { let cues: [String?] }
+}
+
+struct SubtitleTranslationBuffer {
+    struct Batch {
+        fileprivate let group: Int
+        fileprivate let indices: [Int]
+        let before: [String]
+        let cues: [String]
+        let after: [String]
+    }
+
+    private let timeline: SubtitleTimeline
+    private let groups: [Batch]
+    private var completed: Set<Int> = []
+    private(set) var translations: [Int: String]
+
+    init(timeline: SubtitleTimeline) {
+        self.timeline = timeline
+        var indices: [Int] = []
+        var originals: [Int: String] = [:]
+        for (index, cue) in timeline.cues.enumerated() {
+            if cue.text.utf16.count <= 450 {
+                indices.append(index)
+            } else {
+                originals[index] = cue.text
+            }
+        }
+        func texts(_ range: Range<Int>) -> [String] {
+            indices[range].map { timeline.cues[$0].text }
+        }
+        var batches: [Batch] = []
+        var start = 0
+        while start < indices.count {
+            let end = min(start + (start == 0 ? 4 : 8), indices.count)
+            batches.append(Batch(group: batches.count, indices: Array(indices[start..<end]),
+                                 before: texts(max(0, start - 3)..<start), cues: texts(start..<end),
+                                 after: texts(end..<min(end + 3, indices.count))))
+            start = end
+        }
+        groups = batches
+        translations = originals
+    }
+
+    func next(at seconds: Double) -> Batch? {
+        guard seconds.isFinite, seconds >= 0 else { return nil }
+        return groups.first { batch in
+            guard !completed.contains(batch.group), let first = batch.indices.first,
+                  timeline.cues[first].start <= seconds + 100 else { return false }
+            return batch.indices.contains { timeline.cues[$0].end > seconds }
+        }
+    }
+
+    mutating func accept(_ result: [String?], for batch: Batch) {
+        for (index, translation) in zip(batch.indices, result) {
+            let text = translation?.trimmingCharacters(in: .whitespacesAndNewlines)
+            translations[index] = text.flatMap { $0.isEmpty ? nil : $0 } ?? timeline.cues[index].text
+        }
+        completed.insert(batch.group)
     }
 }
 
