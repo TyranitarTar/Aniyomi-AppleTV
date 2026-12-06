@@ -4,14 +4,12 @@ on:
   pull_request:
     paths:
       - 'aniyomi/**'
-      - 'AppleTV/Assets.xcassets/FoxMark.imageset/Fox.png'
       - 'AppleTV/ThirdPartyLicenses.txt'
       - '.github/workflows/aniyomi-extensions.yml'
   push:
     branches: [main, 'codex/**']
     paths:
       - 'aniyomi/**'
-      - 'AppleTV/Assets.xcassets/FoxMark.imageset/Fox.png'
       - 'AppleTV/ThirdPartyLicenses.txt'
       - '.github/workflows/aniyomi-extensions.yml'
   workflow_dispatch:
@@ -67,7 +65,7 @@ jobs:
           trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "${ANIME_TV_KEYSTORE:?Signing key is required}" | base64 --decode > "$keystore"
           tools="$ANDROID_HOME/build-tools/34.0.0"
-          for flavor in animeKai animeSama; do
+          for flavor in animeKai animeSama animePahe; do
             directory="build/outputs/apk/$flavor/release"
             input="$directory/aniyomi-$flavor-release-unsigned.apk"
             aligned="$RUNNER_TEMP/$flavor-aligned.apk"
@@ -86,7 +84,8 @@ jobs:
           python3 package_feed.py --aapt "$tools/aapt" --apksigner "$tools/apksigner" \
             --output build/feed \
             "build/outputs/apk/animeKai/$BUILD_VARIANT/aniyomi-animeKai-$BUILD_VARIANT.apk" \
-            "build/outputs/apk/animeSama/$BUILD_VARIANT/aniyomi-animeSama-$BUILD_VARIANT.apk"
+            "build/outputs/apk/animeSama/$BUILD_VARIANT/aniyomi-animeSama-$BUILD_VARIANT.apk" \
+            "build/outputs/apk/animePahe/$BUILD_VARIANT/aniyomi-animePahe-$BUILD_VARIANT.apk"
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ inputs.release && 'AnimeTV-Aniyomi-release-candidate' || 'AnimeTV-Aniyomi-debug' }}

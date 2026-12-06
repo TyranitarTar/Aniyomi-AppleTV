@@ -3,15 +3,22 @@
 | Extension | Lang | Editions |
 | --- | --- | --- |
 | AnimeKai (Anime TV) | EN | Streams and subtitles supplied by `animekaitv.to` |
+| AnimePahe (Anime TV) | EN | English-subtitled catalogue and playback from `animepahe.ng` |
 | Anime-Sama (Anime TV) | FR | VF and VOSTFR from `anime-sama.to` |
 
 These are Android extensions for Aniyomi. Their Kotlin adapters reuse the site behavior learned in Miwayomi and the standalone Apple TV client, including AnimeKai player responses, per-mirror headers, and Anime-Sama season and episode parsing. Anime-Sama puts both languages in the video list for one episode, with one progress entry across languages. Each extension has its own package and source ID so it can coexist with similarly named extensions.
 
+## 14.2
+
+- Add AnimePahe using the AnimePahe.ng catalogue and player flow from the Apple TV implementation.
+- Use the icon published by each source in both the APK and the Aniyomi feed.
+- Use Anime-Sama's portrait art and prefer an available English alternate title. The original title remains the fallback when the English title cannot be identified.
+
 ## Build and test
 
-Use JDK 17, Gradle 8.5, Android SDK Platform 34, and Build Tools 34.0.0. From this directory, run `gradle assembleDebug`. The two APKs are in `build/outputs/apk`. The GitHub Actions workflow also builds both APKs and packages a debug feed artifact on extension changes.
+Use JDK 17, Gradle 8.5, Android SDK Platform 34, and Build Tools 34.0.0. From this directory, run `gradle assembleDebug`. The three APKs are in `build/outputs/apk`. The GitHub Actions workflow also builds the APKs and packages a debug feed artifact on extension changes.
 
-Install the debug APKs in Aniyomi and check Popular, Latest, search, details, and episode discovery for both sources. Test playback, seeking, and subtitles in AnimeKai, including an HLS playlist with PNG-prefixed segments. The Android extension supplies the playlist and its headers to Aniyomi. Apple TV's AVPlayer relay is platform-specific, so verify how Aniyomi's player handles these segments before release. In Anime-Sama, check a title with both VF and VOSTFR and a title with multiple seasons. Confirm progress follows the episode when switching languages and that playback can use another mirror if the first fails.
+Install the debug APKs in Aniyomi and check Popular, Latest, search, details, and episode discovery for each source. Test playback, seeking, and subtitles in AnimeKai, including an HLS playlist with PNG-prefixed segments. The Android extension supplies the playlist and its headers to Aniyomi. Apple TV's AVPlayer relay is platform-specific, so verify how Aniyomi's player handles these segments on Android. In Anime-Sama, check a title with both VF and VOSTFR and a title with multiple seasons. Confirm progress follows the episode when switching languages and that playback can use another mirror if the first fails. Check the English title and portrait poster on *Doumo, Sukina Hito ni Horegusuri wo Irai Sareta Majo Desu*. For AnimePahe, check an episode with the Blogger player.
 
 ## Distribution
 

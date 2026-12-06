@@ -1,10 +1,18 @@
 package animetv.extensions
 
+import android.os.SystemClock
+import android.util.LruCache
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.Response
 import org.json.JSONArray
@@ -17,6 +25,8 @@ class AnimeSama : AnimeTvSource() {
     override val name = "Anime-Sama (Anime TV)"
     override val lang = "fr"
     override val baseUrl = "https://anime-sama.to"
+    private val presentations = LruCache<String, CachedPresentation>(384)
+    private val presentationRequests = Semaphore(4)
 
     override fun popularAnimeRequest(page: Int) = catalogue(page, "", "note")
 
@@ -42,16 +52,59 @@ class AnimeSama : AnimeTvSource() {
         )
     }
 
-    private fun cards(nodes: Elements, page: HttpUrl): List<SAnime> = nodes.mapNotNull { item ->
-        val url = localUrl(item.attr("data-url"), page) ?: return@mapNotNull null
-        val parts = url.pathSegments.filter(String::isNotEmpty)
-        val title = item.attr("data-nom")
-        if (parts.size != 2 || parts.first() != "catalogue" || title.isBlank()) return@mapNotNull null
-        val series = root.newBuilder().addPathSegments("catalogue").addPathSegment(parts[1]).addPathSegment("").build()
-        card(title, series, item.selectFirst(".as-carte-image img"), page)
-    }.distinctBy { it.url }
+    private fun cards(nodes: Elements, page: HttpUrl): List<SAnime> {
+        val cards = nodes.mapNotNull { item ->
+            val url = localUrl(item.attr("data-url"), page) ?: return@mapNotNull null
+            val parts = url.pathSegments.filter(String::isNotEmpty)
+            val title = item.attr("data-nom")
+            if (parts.size != 2 || parts.first() != "catalogue" || title.isBlank()) return@mapNotNull null
+            val series = root.newBuilder().addPathSegments("catalogue").addPathSegment(parts[1]).addPathSegment("").build()
+            series to card(title, series, null, page)
+        }.distinctBy { it.first }
 
-    override fun animeDetailsParse(response: Response): SAnime = details(response, "#synopsis, .anime-synopsis, div.desc")
+        // The catalogue cards only have landscape art and do not include alternate titles.
+        runBlocking {
+            withTimeoutOrNull(8_000) {
+                for ((series, anime) in cards) {
+                    launch(Dispatchers.IO) {
+                        presentationRequests.withPermit {
+                            presentation(series, anime.title)?.let { anime.applyPresentation(it, series) }
+                        }
+                    }
+                }
+            }
+        }
+        return cards.map { it.second }
+    }
+
+    override fun animeDetailsParse(response: Response): SAnime {
+        val page = response.request.url
+        val doc = response.document()
+        return details(doc, page, ".oe-synopsis p, #synopsis, .anime-synopsis, div.desc").apply {
+            applyPresentation(rememberPresentation(page, doc, title), page)
+        }
+    }
+
+    private fun presentation(page: HttpUrl, originalTitle: String): AnimeSamaPresentation? {
+        presentations[page.encodedPath]?.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }?.let {
+            return it.value
+        }
+        return try {
+            rememberPresentation(page, document(page, timeoutSeconds = 4), originalTitle)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun rememberPresentation(page: HttpUrl, doc: Document, originalTitle: String): AnimeSamaPresentation =
+        AnimeSamaPresentation.from(doc, originalTitle).also {
+            presentations.put(page.encodedPath, CachedPresentation(it, SystemClock.elapsedRealtime() + 21_600_000))
+        }
+
+    private fun SAnime.applyPresentation(value: AnimeSamaPresentation, page: HttpUrl) {
+        title = value.title
+        thumbnail_url = value.poster?.let { resolve(it, page)?.toString() }
+    }
 
     override fun episodeListParse(response: Response): List<SEpisode> {
         val page = response.request.url
@@ -168,6 +221,7 @@ class AnimeSama : AnimeTvSource() {
 
     private data class Edition(val url: HttpUrl, val season: HttpUrl, val title: String, val language: String)
     private data class EpisodePage(val slots: Map<Int, List<String>>, val ticket: String?)
+    private data class CachedPresentation(val value: AnimeSamaPresentation, val expiresAt: Long)
 
     private companion object {
         val languages = setOf("vf", "vostfr")

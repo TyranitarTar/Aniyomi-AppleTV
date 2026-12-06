@@ -22,7 +22,7 @@ For the design and planned follow-ups, see the [standalone design](docs/standalo
 
 ## Aniyomi on Android
 
-The [Android extension project](aniyomi/README.md) contains AnimeKai and Anime-Sama. Add the signed feed URL in Aniyomi under **Settings → Browse → Extension repos**. [Anime TV Extensions](https://github.com/TyranitarTar/AnimeTV-Aniyomi-Repo)
+The [Android extension project](aniyomi/README.md) contains AnimeKai, AnimePahe, and Anime-Sama. Add the signed feed URL in Aniyomi under **Settings → Browse → Extension repos**. [Anime TV Extensions](https://github.com/TyranitarTar/AnimeTV-Aniyomi-Repo)
 
 ```text
 https://raw.githubusercontent.com/TyranitarTar/AnimeTV-Aniyomi-Repo/repo/index.min.json

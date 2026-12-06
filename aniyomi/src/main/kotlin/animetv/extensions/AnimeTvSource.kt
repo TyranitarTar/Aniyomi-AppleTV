@@ -20,6 +20,7 @@ import org.jsoup.nodes.Element
 import rx.Observable
 import rx.schedulers.Schedulers
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 abstract class AnimeTvSource : AnimeHttpSource() {
     final override val supportsLatest = true
@@ -58,10 +59,12 @@ abstract class AnimeTvSource : AnimeHttpSource() {
     protected fun Response.document(): Document =
         Jsoup.parse(bodyText(), request.url.toString())
 
-    protected fun document(url: HttpUrl, referer: HttpUrl? = null): Document {
+    protected fun document(url: HttpUrl, referer: HttpUrl? = null, timeoutSeconds: Long? = null): Document {
         val pageHeaders = if (referer == null) headers else headers.newBuilder()
             .set("Referer", referer.toString()).build()
-        return client.newCall(request(url, pageHeaders)).execute().use { it.document() }
+        val call = client.newCall(request(url, pageHeaders))
+        timeoutSeconds?.let { call.timeout().timeout(it, TimeUnit.SECONDS) }
+        return call.execute().use { it.document() }
     }
 
     protected fun json(url: HttpUrl, referer: HttpUrl): JSONObject {
@@ -89,13 +92,17 @@ abstract class AnimeTvSource : AnimeHttpSource() {
         SAnime.create().apply {
             this.title = title
             setUrlWithoutDomain(url.toString())
-            thumbnail_url = image?.let { resolve(it.attr("data-src").ifBlank { it.attr("src") }, page) }?.toString()
+            thumbnail_url = imageUrl(image, page)
         }
 
-    protected fun details(response: Response, descriptionSelector: String): SAnime {
-        val page = response.request.url
-        val doc = response.document()
-        return SAnime.create().apply {
+    protected fun imageUrl(image: Element?, page: HttpUrl): String? =
+        image?.let { resolve(it.attr("data-src").ifBlank { it.attr("src") }, page) }?.toString()
+
+    protected fun details(response: Response, descriptionSelector: String): SAnime =
+        details(response.document(), response.request.url, descriptionSelector)
+
+    protected fun details(doc: Document, page: HttpUrl, descriptionSelector: String): SAnime =
+        SAnime.create().apply {
             setUrlWithoutDomain(page.toString())
             title = doc.selectFirst("meta[property=og:title]")?.attr("content")
                 ?.ifBlank { doc.title() } ?: doc.title()
@@ -104,7 +111,6 @@ abstract class AnimeTvSource : AnimeHttpSource() {
             thumbnail_url = doc.selectFirst("meta[property=og:image]")?.attr("content")
                 ?.let { resolve(it, page)?.toString() }
         }
-    }
 
     protected fun episode(name: String, number: Float, path: String): SEpisode =
         SEpisode.create().apply {

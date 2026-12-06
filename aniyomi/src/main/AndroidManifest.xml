@@ -2,7 +2,7 @@
     <uses-feature android:name="tachiyomi.animeextension" />
     <application
         android:allowBackup="false"
-        android:icon="@drawable/fox"
+        android:icon="@drawable/site_icon"
         android:label="${extensionName}">
         <meta-data android:name="tachiyomi.animeextension.class" android:value="${sourceClass}" />
         <meta-data android:name="tachiyomi.animeextension.nsfw" android:value="0" />
