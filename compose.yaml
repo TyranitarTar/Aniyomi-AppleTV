@@ -2,11 +2,14 @@ name: appletv-backend
 
 services:
   miwayomi:
-    image: appletv-miwayomi:0.2.9-repair.3
+    image: appletv-miwayomi:0.2.9-repair.4
     build: ./backend/extension-repair
     hostname: miwayomi
     environment:
       FLARESOLVERR_URL: ""
+    env_file:
+      - path: ./.build/miwayomi-translation.env
+        required: false
     volumes:
       - data:/data
     restart: unless-stopped
@@ -14,7 +17,9 @@ services:
   gateway:
     image: nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
     depends_on:
-      - miwayomi
+      miwayomi:
+        condition: service_healthy
+        restart: true
     ports:
       - "${MIWAYOMI_LAN_IP:-127.0.0.1}:4567:8080"
     volumes:

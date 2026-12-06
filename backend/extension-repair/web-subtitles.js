@@ -1,5 +1,6 @@
 // Loaded with Miwayomi's browser player. The media element renders timed cues.
 let disposeSourceSubtitles = () => {};
+const episodeSubtitleChoices = new WeakMap();
 
 function showSourceSubtitles(video, sourceTracks, sourceId, headers, videoUrl) {
   disposeSourceSubtitles();
@@ -14,7 +15,9 @@ function showSourceSubtitles(video, sourceTracks, sourceId, headers, videoUrl) {
     try { url = new URL(sourceTrack.url, videoUrl); } catch { continue; }
     if (!['http:', 'https:'].includes(url.protocol) || seen.has(url.href)) continue;
     seen.add(url.href);
-    tracks.push({ url, label: sourceTrack.lang?.trim() || `Track ${tracks.length + 1}` });
+    const label = sourceTrack.lang?.trim() || `Track ${tracks.length + 1}`;
+    const english = /\benglish\b|^(?:en|eng)(?:[-_\s(]|$)/i.test(label);
+    tracks.push({ url, label, english });
   }
   if (!tracks.length) return;
 
@@ -22,18 +25,36 @@ function showSourceSubtitles(video, sourceTracks, sourceId, headers, videoUrl) {
   row.className = "pctl";
   const select = document.createElement("select");
   const status = document.createElement("span");
-  status.setAttribute("role", "status");
+  status.className = "cf-help";
+  status.setAttribute("aria-live", "polite");
+  const englishIndex = tracks.findIndex((track) => track.english);
+  const preferences = subtitlePreferences();
+  const remembered = episodeSubtitleChoices.get(video);
+  const rememberedSource = tracks.findIndex((track) => track.label === remembered?.label);
+  const preset = makeSubtitlePresetSelect(remembered?.preset ?? preferences.preset);
+  const presetRow = document.createElement("label");
+  presetRow.className = "pctl";
+  presetRow.append("Translation quality ", preset);
   select.append(new Option("Off", "off"));
   tracks.forEach((track, index) => select.append(new Option(track.label, String(index))));
-  row.append("Subtitles ", select, status);
-  controls.append(row);
+  if (englishIndex !== -1) select.append(new Option("Danish (translated)", "danish"));
+  row.append("Subtitles ", select);
+  controls.append(row, presetRow, status);
+  select.value = String(rememberedSource === -1 ? Math.max(0, englishIndex) : rememberedSource);
+  if (remembered?.track === "off") select.value = "off";
+  if (englishIndex !== -1 && (remembered ? remembered.track === "danish" : preferences.automatic)) {
+    select.value = "danish";
+  }
 
   let request;
   let element;
   let objectUrl;
+  let stopTranslation;
 
   function clearTrack() {
     request?.abort();
+    stopTranslation?.();
+    stopTranslation = undefined;
     if (element) {
       element.track.mode = "disabled";
       element.remove();
@@ -51,7 +72,9 @@ function showSourceSubtitles(video, sourceTracks, sourceId, headers, videoUrl) {
 
   async function changeTrack() {
     clearTrack();
-    const selected = tracks[select.value];
+    const translating = select.value === "danish";
+    presetRow.style.display = translating ? "" : "none";
+    const selected = tracks[translating ? englishIndex : select.value];
     status.textContent = "";
     if (!selected) return;
 
@@ -69,10 +92,16 @@ function showSourceSubtitles(video, sourceTracks, sourceId, headers, videoUrl) {
       element = document.createElement("track");
       element.kind = "subtitles";
       element.label = selected.label;
-      element.srclang = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(selected.label) ? selected.label : "und";
+      element.srclang = selected.english ? "en" : (
+        /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(selected.label) ? selected.label : "und"
+      );
       element.src = objectUrl;
       element.addEventListener("load", () => {
-        if (!signal.aborted) status.textContent = "";
+        if (signal.aborted) return;
+        status.textContent = "";
+        if (translating) {
+          stopTranslation = translateSubtitleTrack(video, element.track, preset.value, subtitlePreferences().fallback, status);
+        }
       }, { once: true });
       element.addEventListener("error", () => {
         if (!signal.aborted) showFailure();
@@ -82,13 +111,22 @@ function showSourceSubtitles(video, sourceTracks, sourceId, headers, videoUrl) {
         if (track.kind === "subtitles" || track.kind === "captions") track.mode = "disabled";
       }
       video.append(element);
-      element.track.mode = "showing";
+      element.track.mode = translating ? "hidden" : "showing";
     } catch {
       if (!signal.aborted) showFailure();
     }
   }
 
-  select.addEventListener("change", changeTrack);
+  function applyPlayerSubtitleChoice() {
+    episodeSubtitleChoices.set(video, {
+      track: select.value,
+      label: tracks[select.value]?.label,
+      preset: preset.value,
+    });
+    changeTrack();
+  }
+  select.addEventListener("change", applyPlayerSubtitleChoice);
+  preset.addEventListener("change", applyPlayerSubtitleChoice);
   const observer = new MutationObserver(() => {
     if (!video.isConnected) disposeSourceSubtitles();
   });
@@ -97,7 +135,10 @@ function showSourceSubtitles(video, sourceTracks, sourceId, headers, videoUrl) {
     observer.disconnect();
     clearTrack();
     row.remove();
+    presetRow.remove();
+    status.remove();
   };
+  changeTrack();
 }
 
 function subtitlesAsWebVtt(file) {

@@ -41,6 +41,7 @@ final class DashHls {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext(ROUTE, bridge::respond);
         server.createContext("/api/v1/media/", bridge::relayMedia);
+        SubtitleTranslation.register(server);
         server.start();
     }
 

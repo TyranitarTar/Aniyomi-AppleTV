@@ -18,7 +18,7 @@ Open an episode to start playback. If a stream fails before playback begins, the
 
 The app uses a loopback media relay on the Apple TV for compatible streams that require request headers. The relay presents AnimeKai's PNG-wrapped video segments to AVPlayer as MPEG transport streams. Browsing, search, and playback require internet access. Local favorites and progress remain available offline.
 
-For the design and planned follow-ups, see the [standalone design](docs/standalone-tvos-design.md). The Docker files in this repository support the prior Miwayomi client. Its last release is commit `e18fe94`.
+For the design and planned follow-ups, see the [standalone design](docs/standalone-tvos-design.md). The [Miwayomi guide](docs/miwayomi-subtitles.md) covers the Docker browser app and local Danish translation.
 
 ## Third-party code
 

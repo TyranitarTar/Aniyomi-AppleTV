@@ -23,7 +23,7 @@ public final class BuildOverlay {
         try (var upstream = new JarFile(arguments[0]); var converter = new JarFile(arguments[1])) {
             writeLoader(output, upstream);
             writeAndroidDateClasses(output, converter);
-            writeBrowserPlayer(output, upstream, Path.of(arguments[3]));
+            writeBrowserPlayer(output, upstream, Path.of(arguments[3]), Path.of(arguments[4]));
         }
     }
 
@@ -86,15 +86,20 @@ public final class BuildOverlay {
         Files.write(path, data);
     }
 
-    private static void writeBrowserPlayer(Path output, JarFile upstream, Path subtitleScript) throws Exception {
+    private static void writeBrowserPlayer(Path output, JarFile upstream, Path subtitleScript, Path translationScript)
+            throws Exception {
         Path web = Files.createDirectories(output.resolve("webui"));
         String app = readResource(upstream, "webui/app.js");
         String hook = "\n}\n\nfunction statusText(s) {";
         String withHook = replaceOnce(app, hook,
             "\n  showSourceSubtitles(video, v.subtitleTracks, state.activeSource.id, headers, videoUrl);" + hook);
-        Files.writeString(web.resolve("app.js"), withHook + "\n" + Files.readString(subtitleScript));
+        String settingsHook = "\n  openModal();\n  refreshAniListUi();";
+        withHook = replaceOnce(withHook, settingsHook,
+            "\n  addSubtitleSettings(box);" + settingsHook);
+        Files.writeString(web.resolve("app.js"),
+            withHook + "\n" + Files.readString(subtitleScript) + "\n" + Files.readString(translationScript));
         String index = readResource(upstream, "webui/index.html");
-        Files.writeString(web.resolve("index.html"), replaceOnce(index, "src=\"/app.js\"", "src=\"/app.js?subtitles=1\""));
+        Files.writeString(web.resolve("index.html"), replaceOnce(index, "src=\"/app.js\"", "src=\"/app.js?subtitles=2\""));
     }
 
     private static String readResource(JarFile upstream, String name) throws Exception {
