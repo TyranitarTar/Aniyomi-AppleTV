@@ -32,10 +32,10 @@ Install the debug APKs in Aniyomi and check Popular, Latest, search, details, an
 
 ## Distribution
 
-The [public distribution repo](https://github.com/TyranitarTar/AnimeTV-Aniyomi-Repo) hosts `index.min.json`, `repo.json`, `apk/`, and `icon/` at the root of its `repo` branch. In Aniyomi, add this URL under **Settings → Browse → Extension repos**:
+The [public distribution repo](https://github.com/TyranitarTar/Mizuyomi-Android) hosts `index.min.json`, `repo.json`, `apk/`, and `icon/` at the root of its `repo` branch. In Aniyomi, add this URL under **Settings → Browse → Extension repos**:
 
 ```text
-https://raw.githubusercontent.com/TyranitarTar/AnimeTV-Aniyomi-Repo/repo/index.min.json
+https://raw.githubusercontent.com/TyranitarTar/Mizuyomi-Android/repo/index.min.json
 ```
 
 Dispatch **Build Mizuyomi Android extensions** with **release** enabled to create a signed candidate. The workflow reads `ANIYOMI_SIGNING_KEY_BASE64`, `ANIYOMI_KEYSTORE_PASSWORD`, `ANIYOMI_KEY_ALIAS`, and `ANIYOMI_KEY_PASSWORD`. Keep the signing key for future updates and raise the extension's `versionCode` and matching `versionName` in the Gradle file for each release. `package_feed.py` verifies the APK signatures and records the shared signer fingerprint in `repo.json`.

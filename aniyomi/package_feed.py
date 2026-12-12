@@ -13,7 +13,7 @@ SOURCES = {
     "eu.kanade.tachiyomi.animeextension.en.animetvpahe": ("AnimePahe (Mizuyomi)", "en", "https://animepahe.ng", "7539197491738241031"),
     "eu.kanade.tachiyomi.animeextension.fr.animetvsama": ("Anime-Sama (Mizuyomi)", "fr", "https://anime-sama.to", "4537718183746834725"),
 }
-PROJECT = "https://github.com/TyranitarTar/AnimeTV-Aniyomi-Repo"
+PROJECT = "https://github.com/TyranitarTar/Mizuyomi-Android"
 APPLE_TV = Path(__file__).resolve().parents[1] / "AppleTV"
 
 
