@@ -1,0 +1,23 @@
+name: mizuyomi-builder
+
+services:
+  macos:
+    image: dockurr/macos
+    environment:
+      VERSION: "15"
+      RAM_SIZE: "12G"
+      CPU_CORES: "6"
+      DISK_SIZE: "140G"
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "127.0.0.1:8006:8006"
+    volumes:
+      - macos-data:/storage
+    stop_grace_period: 2m
+
+volumes:
+  macos-data:

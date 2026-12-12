@@ -2,7 +2,7 @@
 
 Miwayomi `0.2.9-repair.4` and Anime TV `0.3.3` share the same local English-to-Danish translator. Choose **Danish (translated)** on episodes with an English text track. The **Translation Quality** selection applies to the current episode.
 
-On Apple TV, open **Settings → Danish Translation** to check the Miwayomi server address, choose a default preset, or enable automatic Danish subtitles. The default server is `http://192.168.1.80:4567`. In the player, open **Source Subtitles → Danish (translated)** to enable translation for the current episode. The **Translation Quality** menu then appears in the player controls.
+On Apple TV, open **Settings → Danish Translation** to check the Miwayomi server address, choose a default preset, or enable automatic Danish subtitles. The default server is `http://192.168.1.80:4567`. In Mizuyomi 0.4, open **Mizuyomi Subtitles → Danish (translated)** to enable translation for the current episode. The **Translation Quality** menu then appears in the player controls.
 
 In the browser, open **Settings → Subtitles** to change the default and automatic translation settings. Choose **Danish (translated)** in the player's **Subtitles** control. Settings are saved separately on Apple TV and in each browser.
 
