@@ -1,4 +1,4 @@
-# Anime TV Extensions for Aniyomi
+# Mizuyomi Android
 
 | Extension | Lang | Editions |
 | --- | --- | --- |
@@ -7,6 +7,12 @@
 | Anime-Sama (Anime TV) | FR | VF and VOSTFR from `anime-sama.to` |
 
 These are Android extensions for Aniyomi. Their Kotlin adapters reuse the site behavior learned in Miwayomi and the standalone Apple TV client, including AnimeKai player responses, per-mirror headers, and Anime-Sama season and episode parsing. Anime-Sama puts both languages in the video list for one episode, with one progress entry across languages. Each extension has its own package and source ID so it can coexist with similarly named extensions.
+
+## 14.3
+
+- AnimeKai labels SUB and DUB mirrors, prioritizes streams with English captions and loads a local copy of English WebVTT into Aniyomi's mpv player. The network track remains selectable.
+- AnimePahe sends Blogger playback headers and offers the lower-bandwidth stream first. Select 720p for HD when available.
+- The feed is now called Mizuyomi Android. Package IDs, source IDs, signing key and Anime-Sama 14.2 are unchanged.
 
 ## 14.2
 

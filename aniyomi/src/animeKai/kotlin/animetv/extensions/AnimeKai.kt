@@ -17,6 +17,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -88,6 +89,7 @@ class AnimeKai : AnimeTvSource() {
             ?.attr("data-ids") ?: throw IOException("AnimeKai episode is unavailable")
         val result = json(endpoint("/ajax/server/list", "servers" to servers), page).getString("result")
         val nodes = Jsoup.parseBodyFragment(result).select("[data-link-id]:not(.download-icon)")
+        val captions = mutableMapOf<String, Track?>()
         return nodes.take(8).flatMap { server ->
             val id = server.attr("data-link-id")
             if (id.isBlank()) return@flatMap emptyList()
@@ -95,17 +97,56 @@ class AnimeKai : AnimeTvSource() {
                 val embed = json(endpoint("/ajax/server", "get" to id), page)
                     .getJSONObject("result").getString("url")
                 val url = resolve(embed, page) ?: return@mirror emptyList()
-                val label = server.text().ifBlank { url.host }
+                val edition = server.closest("[data-type]")?.attr("data-type").orEmpty().uppercase()
+                val label = "$edition ${server.text().ifBlank { url.host }}".trim()
                 if (playable(url)) listOf(video(url, label, page)) else playerVideos(url, page, label)
             }
-        }.distinctBy { it.videoUrl }
+        }.sortedBy { video ->
+            when {
+                video.quality.startsWith("DUB ") -> 3
+                video.subtitleTracks.any { english.matches(it.lang) } -> 0
+                video.subtitleTracks.isNotEmpty() -> 1
+                else -> 2
+            }
+        }.distinctBy { it.videoUrl }.map { stream ->
+            val tracks = stream.subtitleTracks
+            val en = tracks.firstOrNull { english.matches(it.lang) } ?: return@map stream
+            if (en.url !in captions) captions[en.url] = inlineEnglish(en, stream)
+            val inline = captions[en.url] ?: return@map stream
+            Video(stream.url, stream.quality, stream.videoUrl, headers = stream.headers,
+                subtitleTracks = listOf(inline, Track(en.url, "English (remote)")) + (tracks - en))
+        }
+    }
+
+    // mpv can read memory:// directly. Keep the HTTPS track for other players and failed fetches.
+    private fun inlineEnglish(track: Track, stream: Video): Track? {
+        val url = resolve(track.url) ?: return null
+        if (!url.encodedPath.endsWith(".vtt", true)) return null
+        val call = client.newCall(request(url, stream.headers ?: headers))
+        call.timeout().timeout(3, TimeUnit.SECONDS)
+        return try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) return null
+                val source = response.body.source()
+                if (source.request(128 * 1024L + 1)) return null
+                val text = source.readUtf8().removePrefix("\uFEFF")
+                if (!text.startsWith("WEBVTT") || "-->" !in text || '\u0000' in text) return null
+                Track("memory://$text", "English")
+            }
+        } catch (_: IOException) {
+            null
+        }
     }
 
     private fun playerVideos(url: HttpUrl, referer: HttpUrl, label: String): List<Video> {
         val doc = document(url, referer)
         val page = resolve(doc.location(), url) ?: return emptyList()
         val direct = directVideos(doc, page, label)
-        if (direct.isNotEmpty() || "/stream/" !in page.encodedPath) return direct
+        if ("/stream/" !in page.encodedPath) return direct
+        return mirror { streamVideos(doc, page, label, direct) }.ifEmpty { direct }
+    }
+
+    private fun streamVideos(doc: Document, page: HttpUrl, label: String, direct: List<Video>): List<Video> {
         val id = doc.selectFirst("[data-id]")?.attr("data-id")?.takeIf(String::isNotBlank)
             ?: playerTitle.find(doc.title())?.groupValues?.get(1)
             ?: playerId.find(doc.scripts())?.groupValues?.get(1) ?: return emptyList()
@@ -127,17 +168,22 @@ class AnimeKai : AnimeTvSource() {
         val tracks = payload.optJSONArray("tracks")?.let { entries ->
             (0 until entries.length()).mapNotNull { index ->
                 val track = entries.optJSONObject(index) ?: return@mapNotNull null
-                val title = track.optString("label")
+                val title = track.optString("label").ifBlank { track.optString("srclang") }.trim()
                 val file = resolve(track.optString("file"), page)
-                if (track.optString("kind") == "thumbnails" || title.isBlank() || file == null) null
+                if (track.optString("kind").lowercase() in setOf("thumbnails", "chapters", "metadata") || title.isBlank() || file == null) null
                 else Track(file.toString(), title)
             }.sortedBy { !it.url.substringBefore('?').endsWith(".vtt", ignoreCase = true) }
                 .distinctBy { it.lang.lowercase() }
         }.orEmpty()
-        return urls.distinct().map { video(it, label, page, tracks) }
+        val streams = urls.distinct().map { video(it, label, page, tracks) }
+        return streams + direct.map { stream ->
+            val address = resolve(stream.videoUrl.orEmpty(), page) ?: return@map stream
+            video(address, label, page, (tracks + stream.subtitleTracks).distinctBy { it.url })
+        }
     }
 
     private companion object {
+        val english = Regex("""(?:en|eng|english)(?:[- (].*)?""", RegexOption.IGNORE_CASE)
         val identifier = Regex("[A-Za-z0-9_-]+")
         val playerTitle = Regex("""(?i)\bfile\s+(\d+)""")
         val playerId = Regex("""\b(?:fileId|mediaId)\s*[:=]\s*['"]([^'"]+)['"]""")

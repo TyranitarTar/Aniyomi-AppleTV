@@ -86,7 +86,7 @@ def build_feed(output, apks, aapt, apksigner):
     write_json(output / "index.min.json", index)
     write_json(output / "repo.json", {
         "meta": {
-            "name": "Anime TV Extensions",
+            "name": "Mizuyomi Android",
             "website": PROJECT,
             "signingKeyFingerprint": fingerprints.pop(),
         },

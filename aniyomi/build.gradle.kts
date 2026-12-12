@@ -20,8 +20,8 @@ android {
         create("animeKai") {
             dimension = "source"
             applicationId = "eu.kanade.tachiyomi.animeextension.en.animetvkai"
-            versionCode = 2
-            versionName = "14.2"
+            versionCode = 3
+            versionName = "14.3"
             manifestPlaceholders["extensionName"] = "Aniyomi: AnimeKai (Anime TV)"
             manifestPlaceholders["sourceClass"] = "animetv.extensions.AnimeKai"
         }
@@ -36,8 +36,8 @@ android {
         create("animePahe") {
             dimension = "source"
             applicationId = "eu.kanade.tachiyomi.animeextension.en.animetvpahe"
-            versionCode = 2
-            versionName = "14.2"
+            versionCode = 3
+            versionName = "14.3"
             manifestPlaceholders["extensionName"] = "Aniyomi: AnimePahe (Anime TV)"
             manifestPlaceholders["sourceClass"] = "animetv.extensions.AnimePahe"
         }

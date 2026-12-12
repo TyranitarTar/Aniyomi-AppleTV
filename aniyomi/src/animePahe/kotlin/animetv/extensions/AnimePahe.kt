@@ -73,14 +73,17 @@ class AnimePahe : AnimeTvSource() {
     override fun videos(episode: SEpisode): List<Video> {
         val page = localUrl(episode.url) ?: throw IOException("Invalid AnimePahe episode URL")
         val doc = document(page)
-        val direct = directVideos(doc, page, "AnimePahe")
-        if (direct.isNotEmpty()) return direct
-        val frame = doc.selectFirst("#pembed iframe[src]") ?: return emptyList()
-        val url = resolve(frame.attr("src"), page) ?: return emptyList()
-        if (url.host != "www.blogger.com" || url.encodedPath != "/video.g") return emptyList()
-        val player = document(url, page)
-        val data = player.selectFirst("c-wiz[data-p]")?.attr("data-p") ?: return emptyList()
-        return bloggerVideos(data, url)
+        // Avoid unpacking every script on the common Blogger path.
+        val url = doc.selectFirst("#pembed iframe[src]")?.let { resolve(it.attr("src"), page) }
+        if (url != null && url.host == "www.blogger.com" && url.encodedPath == "/video.g") {
+            val streams = mirror {
+                val player = document(url, page, timeoutSeconds = 10)
+                val data = player.selectFirst("c-wiz[data-p]")?.attr("data-p").orEmpty()
+                bloggerVideos(data, url)
+            }
+            if (streams.isNotEmpty()) return streams
+        }
+        return directVideos(doc, page, "AnimePahe")
     }
 
     // Blogger puts a marker in place of the first bracket of its player JSON array.
@@ -99,7 +102,7 @@ class AnimePahe : AnimeTvSource() {
             val url = resolve(format.optString("url"), page) ?: return@mapNotNull null
             if (!url.host.endsWith(".googlevideo.com") || url.encodedPath != "/videoplayback") return@mapNotNull null
             val label = format.optString("qualityLabel").ifBlank { "AnimePahe" }
-            Video(url.toString(), label, url.toString(), headers = null, subtitleTracks = emptyList())
-        }.distinctBy { it.videoUrl }.sortedByDescending { it.quality.substringBefore('p').toIntOrNull() ?: 0 }
+            video(url, label, page)
+        }.distinctBy { it.videoUrl }.sortedBy { it.quality.substringBefore('p').toIntOrNull() ?: Int.MAX_VALUE }
     }
 }
