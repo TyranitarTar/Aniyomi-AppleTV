@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>Anime TV</string>
+    <string>Mizuyomi</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Anime TV connects to your Miwayomi server to translate subtitles.</string>
+    <string>Mizuyomi connects to your Miwayomi server to translate subtitles.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

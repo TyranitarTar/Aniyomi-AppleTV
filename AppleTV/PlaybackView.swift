@@ -107,6 +107,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
         private var stall: NSObjectProtocol?
         private var completion: NSObjectProtocol?
         private var clock: Any?
+        private var openingClock: Any?
+        private var skippedOpening = false
         private var captions: PlayerSubtitles?
         private var streamIndex: Int?
         private var revision = 0
@@ -141,6 +143,10 @@ private struct NativePlayer: UIViewControllerRepresentable {
             captions = PlayerSubtitles(controller: controller, player: player) { [weak self] in
                 self?.updateMenus()
             }
+            openingClock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600),
+                                                         queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateOpeningAction() }
+            }
             if progress != nil {
                 clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 600),
                                                        queue: .main) { [weak self] _ in
@@ -164,6 +170,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
             stopObservingItem()
             player.pause()
             let item = AVPlayerItem(url: video.url)
+            item.audioTimePitchAlgorithm = .timeDomain
             let title = AVMutableMetadataItem()
             title.identifier = .commonIdentifierTitle
             title.value = video.title as NSString
@@ -221,6 +228,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
         }
 
         func stop() {
+            if let openingClock { player.removeTimeObserver(openingClock) }
+            openingClock = nil
+            controller?.contextualActions = []
             saveProgress(deferred: true)
             if let clock { player.removeTimeObserver(clock) }
             clock = nil
@@ -285,8 +295,32 @@ private struct NativePlayer: UIViewControllerRepresentable {
             failure.wrappedValue = reason
         }
 
+        private func updateOpeningAction() {
+            guard let controller, let item = player.currentItem else { return }
+            let seconds = item.currentTime().seconds
+            let visible = !skippedOpening && !restoringPosition && resume == nil && item.status == .readyToPlay
+                && seconds >= 0 && seconds < 180 && item.duration.seconds > seconds + 80
+            guard visible == controller.contextualActions.isEmpty else { return }
+            controller.contextualActions = visible ? [skipAction()] : []
+        }
+
+        private func skipAction() -> UIAction {
+            UIAction(title: "Skip Opening · 80s", image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, let item = self.player.currentItem else { return }
+                    let target = item.currentTime().seconds + 80
+                    guard target.isFinite, target < item.duration.seconds else { return }
+                    self.skippedOpening = true
+                    self.updateOpeningAction()
+                    self.player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                                     toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+            }
+        }
+
         private func updateMenus() {
             var menus: [UIMenuElement] = []
+            menus.append(skipAction())
             if videos.count > 1 {
                 let labels = Dictionary(grouping: videos.indices, by: { videos[$0].streamTitle })
                 let options = videos.indices.map { index in
@@ -306,6 +340,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
                                     options: .singleSelection, children: options))
             }
             if let menu = captions?.menu { menus.append(menu) }
+            if let menu = captions?.positionMenu { menus.append(menu) }
             if let menu = captions?.translationMenu { menus.append(menu) }
             controller?.transportBarCustomMenuItems = menus
         }
@@ -334,14 +369,73 @@ private func selectEmbeddedSubtitles(in item: AVPlayerItem) async {
     }
 }
 
+enum CaptionEdge: String, CaseIterable {
+    case bottom, top, left, right
+    var title: String { rawValue.capitalized }
+}
+
+@MainActor
+private final class CaptionOverlay: UIView {
+    private let label = UILabel()
+    var edge = CaptionEdge(rawValue: UserDefaults.standard.string(forKey: "captionEdge") ?? "") ?? .bottom {
+        didSet { setNeedsLayout() }
+    }
+
+    func show(_ text: String?) {
+        guard label.text != text else { return }
+        if label.superview == nil {
+            label.numberOfLines = 0
+            label.textAlignment = .left
+            label.layer.shadowColor = UIColor.black.cgColor
+            label.layer.shadowOpacity = 0.9
+            label.layer.shadowOffset = CGSize(width: 0, height: 2)
+            label.layer.shadowRadius = 3
+            addSubview(label)
+        }
+        label.attributedText = text.map {
+            NSAttributedString(string: $0, attributes: [
+                .foregroundColor: UIColor.white, .strokeColor: UIColor.black, .strokeWidth: -4
+            ])
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let sideways = edge == .left || edge == .right
+        let width = sideways ? bounds.height : bounds.width
+        let height = sideways ? bounds.width : bounds.height
+        let font = UIFont.systemFont(ofSize: bounds.height * 0.028, weight: .semibold)
+        label.font = font
+        let column = width * (sideways ? 0.86 : 0.68)
+        let measured = label.sizeThatFits(CGSize(width: column, height: .greatestFiniteMagnitude))
+        let inset = height * 0.03
+        // Reserve three lines so wrapping never shifts the first line upward.
+        let start = edge == .top ? inset : height - inset - max(ceil(font.lineHeight * 3), measured.height)
+        let center = max(inset, start) + measured.height / 2
+        label.bounds = CGRect(x: 0, y: 0, width: column, height: measured.height)
+        switch edge {
+        case .bottom, .top:
+            label.transform = .identity
+            label.center = CGPoint(x: bounds.midX, y: center)
+        case .left:
+            label.transform = CGAffineTransform(rotationAngle: .pi / 2)
+            label.center = CGPoint(x: bounds.width - center, y: bounds.midY)
+        case .right:
+            label.transform = CGAffineTransform(rotationAngle: -.pi / 2)
+            label.center = CGPoint(x: center, y: bounds.midY)
+        }
+    }
+}
+
 @MainActor
 private final class PlayerSubtitles {
     private weak var controller: AVPlayerViewController?
     private let player: AVPlayer
     private let menuChanged: () -> Void
     private var tracks: [PlaybackSubtitleTrack] = []
-    private let caption = UILabel()
-    private let background = UIView()
+    private let caption = CaptionOverlay()
     private var clock: Any?
     private var task: Task<Void, Never>?
     private var selected: Int?
@@ -385,6 +479,7 @@ private final class PlayerSubtitles {
 
     func setTracks(_ tracks: [PlaybackSubtitleTrack]) {
         self.tracks = tracks
+        controller?.allowedSubtitleOptionLanguages = tracks.isEmpty ? nil : []
         var order = SubtitleLanguagePreference.preferredOrder(for: tracks.map(\.title),
                                                               languages: PlaybackCaptionPreference.languages)
         switch preference {
@@ -414,32 +509,29 @@ private final class PlayerSubtitles {
         clearTranslation()
         if let clock { player.removeTimeObserver(clock) }
         clock = nil
-        background.removeFromSuperview()
+        caption.removeFromSuperview()
     }
 
     private func configureCaption(in overlay: UIView) {
-        background.translatesAutoresizingMaskIntoConstraints = false
-        background.backgroundColor = UIColor.black.withAlphaComponent(0.82)
-        background.layer.cornerRadius = 12
-        background.isUserInteractionEnabled = false
-        background.isHidden = true
-        caption.translatesAutoresizingMaskIntoConstraints = false
-        caption.textAlignment = .center
-        caption.textColor = .white
-        caption.font = .preferredFont(forTextStyle: .title2)
-        caption.adjustsFontForContentSizeCategory = true
-        caption.numberOfLines = 0
-        overlay.addSubview(background)
-        background.addSubview(caption)
-        NSLayoutConstraint.activate([
-            background.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-            background.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor, constant: -38),
-            background.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.82),
-            caption.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 20),
-            caption.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -20),
-            caption.topAnchor.constraint(equalTo: background.topAnchor, constant: 9),
-            caption.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -9)
-        ])
+        caption.isUserInteractionEnabled = false
+        caption.frame = overlay.bounds
+        caption.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.addSubview(caption)
+    }
+
+    var positionMenu: UIMenu? {
+        guard !tracks.isEmpty else { return nil }
+        let choices = CaptionEdge.allCases.map { edge in
+            UIAction(title: edge.title, state: edge == caption.edge ? .on : .off) { [weak self] _ in
+                Task { @MainActor in
+                    self?.caption.edge = edge
+                    UserDefaults.standard.set(edge.rawValue, forKey: "captionEdge")
+                    self?.menuChanged()
+                }
+            }
+        }
+        return UIMenu(title: "Subtitle Position", image: UIImage(systemName: "rectangle.inset.filled"),
+                      options: .singleSelection, children: choices)
     }
 
     var menu: UIMenu? {
@@ -455,7 +547,14 @@ private final class PlayerSubtitles {
                 }
             }
         }
-        var choices = [off] + options
+        let automatic = UIAction(title: "Auto") { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.preference = SubtitleTranslationPreference.automatic ? .danish : .automatic
+                self.setTracks(self.tracks)
+            }
+        }
+        var choices = [off, automatic] + options
         if englishTrackIndex != nil {
             choices.append(UIAction(title: "Danish (translated)", state: isDanish ? .on : .off) { [weak self] _ in
                 Task { @MainActor in
@@ -465,7 +564,7 @@ private final class PlayerSubtitles {
                 }
             })
         }
-        return UIMenu(title: "Source Subtitles", image: UIImage(systemName: "captions.bubble"),
+        return UIMenu(title: "Mizuyomi Subtitles", image: UIImage(systemName: "captions.bubble"),
                       options: .singleSelection, children: choices)
     }
 
@@ -498,7 +597,15 @@ private final class PlayerSubtitles {
         timeline = nil
         updateCaption()
         menuChanged()
-        guard !candidates.isEmpty else { return }
+        guard !candidates.isEmpty else {
+            if let item = player.currentItem, !tracks.isEmpty {
+                task = Task {
+                    if let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
+                       group.allowsEmptySelection, !Task.isCancelled { item.select(nil, in: group) }
+                }
+            }
+            return
+        }
         task = Task { [weak self] in
             guard let self else { return }
             for index in candidates {
@@ -535,6 +642,7 @@ private final class PlayerSubtitles {
                 }
             }
             selected = nil
+            controller?.allowedSubtitleOptionLanguages = nil
             menuChanged()
             if automatically, let item = player.currentItem {
                 await selectEmbeddedSubtitles(in: item)
@@ -544,15 +652,14 @@ private final class PlayerSubtitles {
 
     private func updateCaption() {
         guard clock != nil else { return }
-        if background.superview == nil, let overlay = controller?.contentOverlayView {
+        if caption.superview == nil, let overlay = controller?.contentOverlayView {
             configureCaption(in: overlay)
         }
         let seconds = player.currentTime().seconds
         let text = timeline?.text(at: seconds, translations: translationBuffer?.translations ?? [:],
                                   showOriginal: translationBuffer == nil || translationUnavailable
                                     || SubtitleTranslationPreference.englishFallback)
-        if caption.text != text { caption.text = text }
-        background.isHidden = text == nil
+        caption.show(text)
         translateAhead(at: seconds)
     }
 

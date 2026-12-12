@@ -392,8 +392,9 @@ struct NativeCatalogue: Sendable {
             return []
         }
         let candidates = (payload.tracks ?? []).compactMap { track -> PlaybackSubtitleTrack? in
-            guard track.kind != "thumbnails", let title = track.label?.nonempty,
-                  let file = safeURL(track.file, relativeTo: url) else { return nil }
+            guard track.kind?.lowercased() != "thumbnails", let path = track.file ?? track.src,
+                  let file = safeURL(path, relativeTo: url) else { return nil }
+            let title = track.label?.nonempty ?? track.srclang?.nonempty ?? track.lang?.nonempty ?? "Subtitles"
             return PlaybackSubtitleTrack(title: title, url: file, requestHeaders: mediaHeaders(url))
         }
         var languages = Set<String>()
@@ -454,7 +455,7 @@ private struct SourceHTTP: Sendable {
     }
 
     private func get(_ url: URL, headers: [String: String]) async throws -> Data {
-        var request = URLRequest(url: url, timeoutInterval: 12)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw SourceFailure.changed }
@@ -537,7 +538,10 @@ private struct KaiMedia: Decodable {
     private struct Source: Decodable { let file: String? }
 
     struct Track: Decodable {
-        let file: String
+        let file: String?
+        let src: String?
+        let srclang: String?
+        let lang: String?
         let label: String?
         let kind: String?
     }

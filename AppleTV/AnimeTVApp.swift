@@ -12,6 +12,7 @@ struct AnimeTVApp: App {
 }
 
 private struct HomeView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var library = LibraryStore()
     @StateObject private var catalogue = CatalogueStore()
     @AppStorage("disabledProviders") private var disabledProviders = ""
@@ -50,6 +51,12 @@ private struct HomeView: View {
         .environmentObject(library)
         .environmentObject(catalogue)
         .task(id: sources) { await catalogue.refresh(sources) }
+        .onChange(of: section) { _, tab in
+            if tab == .home || tab == .browse { Task { await catalogue.refresh(sources) } }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await catalogue.refresh(sources) } }
+        }
         .sheet(isPresented: $settings) {
             SettingsScreen(disabledProviders: $disabledProviders)
         }
@@ -110,7 +117,7 @@ private struct HomeScreen: View {
         let resume = library.continueWatching.first
         return ZStack(alignment: .leading) {
             if let featured {
-                Artwork(url: featured.backdrop ?? featured.poster, tint: featured.provider)
+                Artwork(url: featured.backdrop ?? featured.poster, tint: featured.provider, fallback: featured.poster)
                     .overlay {
                         LinearGradient(stops: [.init(color: Color(red: 0.025, green: 0.055, blue: 0.12), location: 0),
                                                .init(color: .black.opacity(0.82), location: 0.35),
@@ -129,7 +136,7 @@ private struct HomeScreen: View {
             }
 
             VStack(alignment: .leading, spacing: 18) {
-                Text(featured?.title ?? "Anime TV").font(.largeTitle.bold()).lineLimit(2)
+                Text(featured?.title ?? "Mizuyomi").font(.largeTitle.bold()).lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 if let resume {
                     Text("\(resume.episode.title) · \(resume.series.provider.name)")
@@ -175,6 +182,7 @@ private struct SettingsScreen: View {
     @AppStorage("autoplayNextEpisode") private var autoplay = false
     @AppStorage("subtitleLanguage") private var subtitleLanguage = "device"
     @AppStorage("showSubtitlesAutomatically") private var automaticSubtitles = true
+    @AppStorage("captionEdge") private var captionEdge = CaptionEdge.bottom
     @AppStorage(SubtitleTranslationPreference.urlKey) private var translationAddress = SubtitleTranslationPreference.defaultURL
     @AppStorage(SubtitleTranslationPreference.presetKey) private var translationPreset = SubtitleTranslationPreset.balanced
     @AppStorage(SubtitleTranslationPreference.automaticKey) private var translateAutomatically = false
@@ -199,6 +207,11 @@ private struct SettingsScreen: View {
                 Toggle("Automatically play the next episode", isOn: $autoplay)
                 Text("Subtitles").font(.title2.bold())
                 Toggle("Show subtitles automatically", isOn: $automaticSubtitles)
+                Picker("Subtitle position", selection: $captionEdge) {
+                    ForEach(CaptionEdge.allCases, id: \.self) { edge in
+                        Text(edge.title).tag(edge)
+                    }
+                }
                 Picker("Preferred subtitle language", selection: $subtitleLanguage) {
                     Text("Device Language").tag("device")
                     Text("English").tag("en")
@@ -227,7 +240,7 @@ private struct SettingsScreen: View {
                     Button("Done") { dismiss() }
                 }
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                    Text("Anime TV \(version)").foregroundStyle(.secondary)
+                    Text("Mizuyomi \(version)").foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: 900, alignment: .leading)

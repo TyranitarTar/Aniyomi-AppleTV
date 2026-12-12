@@ -255,6 +255,7 @@ private struct ProviderGrid: View {
             let results = try await NativeCatalogue(provider: provider).listing(page: page, order: requestedSort)
             try Task.checkCancellation()
             guard sort == requestedSort else { return }
+            if page == 1 { shows = [] }
             var ids = Set(shows.map(\.id))
             shows += results.series.filter { ids.insert($0.id).inserted }
             hasMore = results.hasMore
@@ -339,7 +340,8 @@ struct SeriesScreen: View {
             Text("No episodes are available.").foregroundStyle(.secondary)
         } else {
             LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(episodes) { episode in
+                // Keep the playback queue chronological even when browsing newest first.
+                ForEach(episodes.reversed()) { episode in
                     let state = library.progress(series, episode)
                     HStack(spacing: 18) {
                         Button {
@@ -358,12 +360,9 @@ struct SeriesScreen: View {
                             .frame(maxWidth: 1050)
                         }
                         .focused($episodeFocus, equals: episode.id)
+                        .contextMenu { watchAction(episode, state: state) }
                         Menu {
-                            Button(state?.watched == true ? "Mark Unwatched" : "Mark Watched") {
-                                let finished = state?.watched != true
-                                library.record(shown, episode, seconds: finished ? (state?.seconds ?? 0) : 0,
-                                               duration: state?.duration, watched: finished)
-                            }
+                            watchAction(episode, state: state)
                         } label: {
                             Image(systemName: "ellipsis").accessibilityLabel("Options for \(episode.title)")
                         }
@@ -371,6 +370,14 @@ struct SeriesScreen: View {
                 }
             }
             .focusSection()
+        }
+    }
+
+    private func watchAction(_ episode: SeriesEpisode, state: SavedEpisode?) -> some View {
+        Button(state?.watched == true ? "Mark Unwatched" : "Mark Watched") {
+            let finished = state?.watched != true
+            library.record(shown, episode, seconds: finished ? (state?.seconds ?? 0) : 0,
+                           duration: state?.duration, watched: finished)
         }
     }
 
@@ -547,7 +554,7 @@ struct PosterRow: View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 30) {
                 ForEach(shows) { show in
-                    SeriesLink(series: show).frame(width: 205)
+                    SeriesLink(series: show, posterWidth: 205).frame(width: 205)
                 }
             }
             .padding(.vertical, 16)
@@ -568,14 +575,16 @@ struct SeriesGrid: View {
 
 private struct SeriesLink: View {
     let series: Series
+    var posterWidth: CGFloat?
 
     var body: some View {
         NavigationLink {
             SeriesScreen(series: series)
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                Artwork(url: series.poster, tint: series.provider)
+                Artwork(url: series.poster ?? series.backdrop, tint: series.provider, fallback: series.backdrop)
                     .aspectRatio(2 / 3, contentMode: .fit)
+                    .frame(width: posterWidth, height: posterWidth.map { $0 * 1.5 })
                     .clipShape(.rect(cornerRadius: 16))
                 Text(series.title).font(.callout.bold()).lineLimit(2, reservesSpace: true)
                 Text(series.provider.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -589,25 +598,48 @@ private struct SeriesLink: View {
 struct Artwork: View {
     let url: URL?
     let tint: AnimeProvider
+    var fallback: URL?
+    @State private var poster: UIImage?
+    private static let cache: NSCache<NSURL, UIImage> = {
+        let images = NSCache<NSURL, UIImage>()
+        images.totalCostLimit = 48 * 1024 * 1024
+        return images
+    }()
 
     var body: some View {
         GeometryReader { frame in
             ZStack {
                 LinearGradient(colors: [color.opacity(0.65), Color(red: 0.045, green: 0.065, blue: 0.13)],
                                startPoint: .topTrailing, endPoint: .bottomLeading)
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                            .frame(width: frame.size.width, height: frame.size.height)
-                            .clipped()
-                    } else {
-                        Image(systemName: "film").font(.title).foregroundStyle(.white.opacity(0.35))
-                    }
+                if let poster {
+                    Image(uiImage: poster).resizable().scaledToFill()
+                        .frame(width: frame.size.width, height: frame.size.height)
+                        .clipped()
+                } else {
+                    Image(systemName: "film").font(.title).foregroundStyle(.white.opacity(0.35))
                 }
             }
         }
         .clipped()
         .accessibilityHidden(true)
+        .task(id: [url, fallback]) {
+            poster = nil
+            for candidate in [url, fallback].compactMap({ $0 }) {
+                if let cached = Self.cache.object(forKey: candidate as NSURL) {
+                    poster = cached
+                    return
+                }
+                var request = URLRequest(url: candidate, timeoutInterval: 12)
+                if tint == .animeKai { request.setValue("https://animekaitv.to/", forHTTPHeaderField: "Referer") }
+                guard let (data, response) = try? await URLSession.shared.data(for: request),
+                      (response as? HTTPURLResponse)?.statusCode == 200,
+                      let image = UIImage(data: data), !Task.isCancelled else { continue }
+                Self.cache.setObject(image, forKey: candidate as NSURL,
+                                     cost: Int(image.size.width * image.size.height * 4))
+                poster = image
+                return
+            }
+        }
     }
 
     private var color: Color {

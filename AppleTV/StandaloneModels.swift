@@ -120,6 +120,9 @@ struct LocalLibrary {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         data = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) } ?? Contents()
+        for index in data.history.indices where (data.history[index].fraction ?? 0) >= 0.8 {
+            data.history[index].watched = true
+        }
     }
 
     mutating func toggleFavorite(_ series: Series) -> Bool {
@@ -136,9 +139,10 @@ struct LocalLibrary {
                          duration: Double?, watched: Bool? = nil) {
         guard seconds.isFinite, seconds >= 0 else { return }
         let previous = data.history.first { $0.series.id == series.id && $0.episode.id == episode.id }
-        let isWatched = watched ?? previous?.watched ?? false
-        guard seconds >= 5 || previous != nil || watched != nil else { return }
         let length = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? previous?.duration
+        let reachedEnd = length.map { seconds >= $0 * 0.8 } ?? false
+        let isWatched = watched ?? (previous?.watched == true || reachedEnd)
+        guard seconds >= 5 || previous != nil || watched != nil || reachedEnd else { return }
         let entry = SavedEpisode(series: compact(series), episode: episode, seconds: seconds,
                                  duration: length, watched: isWatched, updated: Date())
         var next = data
