@@ -2,7 +2,7 @@
 
 ## Aniyomi on Android
 
-Anime TV Extensions adds AnimeKai, AnimePahe, and Anime-Sama to Aniyomi. Open **Settings → Browse → Extension repos** in Aniyomi and add the feed URL below.
+Mizuyomi Android adds AnimeKai, AnimePahe, and Anime-Sama to Aniyomi. Open **Settings → Browse → Extension repos** in Aniyomi and add the feed URL below.
 
 ```text
 https://raw.githubusercontent.com/TyranitarTar/AnimeTV-Aniyomi-Repo/repo/index.min.json
