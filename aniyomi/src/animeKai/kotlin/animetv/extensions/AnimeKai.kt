@@ -23,7 +23,9 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 class AnimeKai : AnimeTvSource() {
-    override val name = "AnimeKai (Anime TV)"
+    // Keep existing Aniyomi library entries linked across display name changes.
+    override val id: Long = 7714584944046187504L
+    override val name = "AnimeKai (Mizuyomi)"
     override val lang = "en"
     override val baseUrl = "https://animekaitv.to"
 

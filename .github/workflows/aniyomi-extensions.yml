@@ -1,4 +1,4 @@
-name: Build Aniyomi extensions
+name: Build Mizuyomi Android extensions
 
 on:
   pull_request:
@@ -88,6 +88,6 @@ jobs:
             "build/outputs/apk/animePahe/$BUILD_VARIANT/aniyomi-animePahe-$BUILD_VARIANT.apk"
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ inputs.release && 'AnimeTV-Aniyomi-release-candidate' || 'AnimeTV-Aniyomi-debug' }}
+          name: ${{ inputs.release && 'Mizuyomi-Android-release-candidate' || 'Mizuyomi-Android-debug' }}
           path: aniyomi/build/feed
           if-no-files-found: error

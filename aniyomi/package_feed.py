@@ -1,5 +1,4 @@
 import argparse
-import hashlib
 import json
 import re
 import shutil
@@ -8,22 +7,18 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
+# Stable source IDs match the Kotlin overrides, independent of display names.
 SOURCES = {
-    "eu.kanade.tachiyomi.animeextension.en.animetvkai": ("AnimeKai (Anime TV)", "en", "https://animekaitv.to"),
-    "eu.kanade.tachiyomi.animeextension.en.animetvpahe": ("AnimePahe (Anime TV)", "en", "https://animepahe.ng"),
-    "eu.kanade.tachiyomi.animeextension.fr.animetvsama": ("Anime-Sama (Anime TV)", "fr", "https://anime-sama.to"),
+    "eu.kanade.tachiyomi.animeextension.en.animetvkai": ("AnimeKai (Mizuyomi)", "en", "https://animekaitv.to", "7714584944046187504"),
+    "eu.kanade.tachiyomi.animeextension.en.animetvpahe": ("AnimePahe (Mizuyomi)", "en", "https://animepahe.ng", "7539197491738241031"),
+    "eu.kanade.tachiyomi.animeextension.fr.animetvsama": ("Anime-Sama (Mizuyomi)", "fr", "https://anime-sama.to", "4537718183746834725"),
 }
-PROJECT = "https://github.com/TyranitarTar/Aniyomi-AppleTV"
+PROJECT = "https://github.com/TyranitarTar/AnimeTV-Aniyomi-Repo"
 APPLE_TV = Path(__file__).resolve().parents[1] / "AppleTV"
 
 
 def command(*args):
     return subprocess.check_output(args, text=True, encoding="utf-8")
-
-
-def source_id(name, language):
-    digest = hashlib.md5(f"{name.lower()}/{language}/1".encode(), usedforsecurity=False).digest()
-    return str(int.from_bytes(digest[:8], "big") & ((1 << 63) - 1))
 
 
 def inspect_apk(apk, aapt, apksigner):
@@ -34,7 +29,7 @@ def inspect_apk(apk, aapt, apksigner):
     package, code, version = package_info.groups()
     if package not in SOURCES or version != f"14.{code}" or int(code) < 1:
         raise ValueError(f"{apk.name} has an unexpected package or extension version")
-    name, lang, base_url = SOURCES[package]
+    name, lang, base_url, source_id = SOURCES[package]
     if "uses-feature: name='tachiyomi.animeextension'" not in badging:
         raise ValueError(f"{apk.name} lacks Aniyomi's extension feature")
     if f"application-label:'Aniyomi: {name}'" not in badging:
@@ -59,7 +54,7 @@ def inspect_apk(apk, aapt, apksigner):
         "code": int(code),
         "version": version,
         "nsfw": 0,
-        "sources": [{"name": name, "lang": lang, "id": source_id(name, lang), "baseUrl": base_url, "versionId": 1}],
+        "sources": [{"name": name, "lang": lang, "id": source_id, "baseUrl": base_url, "versionId": 1}],
     }, fingerprints[0].lower(), icon
 
 
@@ -98,7 +93,7 @@ def write_json(path, data):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Build an Aniyomi feed from the signed Anime TV APKs.")
+    parser = argparse.ArgumentParser(description="Build an Aniyomi feed from the signed Mizuyomi APKs.")
     parser.add_argument("--aapt", required=True, type=Path)
     parser.add_argument("--apksigner", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)

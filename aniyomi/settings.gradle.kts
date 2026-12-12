@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AnimeTVExtensions"
+rootProject.name = "Mizuyomi-Android"

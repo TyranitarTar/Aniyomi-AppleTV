@@ -22,7 +22,9 @@ import org.jsoup.select.Elements
 import java.io.IOException
 
 class AnimeSama : AnimeTvSource() {
-    override val name = "Anime-Sama (Anime TV)"
+    // Keep existing Aniyomi library entries linked across display name changes.
+    override val id: Long = 4537718183746834725L
+    override val name = "Anime-Sama (Mizuyomi)"
     override val lang = "fr"
     override val baseUrl = "https://anime-sama.to"
     private val presentations = LruCache<String, CachedPresentation>(384)

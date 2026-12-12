@@ -20,25 +20,25 @@ android {
         create("animeKai") {
             dimension = "source"
             applicationId = "eu.kanade.tachiyomi.animeextension.en.animetvkai"
-            versionCode = 3
-            versionName = "14.3"
-            manifestPlaceholders["extensionName"] = "Aniyomi: AnimeKai (Anime TV)"
+            versionCode = 4
+            versionName = "14.4"
+            manifestPlaceholders["extensionName"] = "Aniyomi: AnimeKai (Mizuyomi)"
             manifestPlaceholders["sourceClass"] = "animetv.extensions.AnimeKai"
         }
         create("animeSama") {
             dimension = "source"
             applicationId = "eu.kanade.tachiyomi.animeextension.fr.animetvsama"
-            versionCode = 2
-            versionName = "14.2"
-            manifestPlaceholders["extensionName"] = "Aniyomi: Anime-Sama (Anime TV)"
+            versionCode = 4
+            versionName = "14.4"
+            manifestPlaceholders["extensionName"] = "Aniyomi: Anime-Sama (Mizuyomi)"
             manifestPlaceholders["sourceClass"] = "animetv.extensions.AnimeSama"
         }
         create("animePahe") {
             dimension = "source"
             applicationId = "eu.kanade.tachiyomi.animeextension.en.animetvpahe"
-            versionCode = 3
-            versionName = "14.3"
-            manifestPlaceholders["extensionName"] = "Aniyomi: AnimePahe (Anime TV)"
+            versionCode = 4
+            versionName = "14.4"
+            manifestPlaceholders["extensionName"] = "Aniyomi: AnimePahe (Mizuyomi)"
             manifestPlaceholders["sourceClass"] = "animetv.extensions.AnimePahe"
         }
     }

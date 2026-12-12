@@ -13,7 +13,9 @@ import org.json.JSONObject
 import java.io.IOException
 
 class AnimePahe : AnimeTvSource() {
-    override val name = "AnimePahe (Anime TV)"
+    // Keep existing Aniyomi library entries linked across display name changes.
+    override val id: Long = 7539197491738241031L
+    override val name = "AnimePahe (Mizuyomi)"
     override val lang = "en"
     override val baseUrl = "https://animepahe.ng"
 

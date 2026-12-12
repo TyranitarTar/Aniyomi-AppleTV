@@ -2,11 +2,15 @@
 
 | Extension | Lang | Editions |
 | --- | --- | --- |
-| AnimeKai (Anime TV) | EN | Streams and subtitles supplied by `animekaitv.to` |
-| AnimePahe (Anime TV) | EN | English-subtitled catalogue and playback from `animepahe.ng` |
-| Anime-Sama (Anime TV) | FR | VF and VOSTFR from `anime-sama.to` |
+| AnimeKai (Mizuyomi) | EN | Streams and subtitles supplied by `animekaitv.to` |
+| AnimePahe (Mizuyomi) | EN | English-subtitled catalogue and playback from `animepahe.ng` |
+| Anime-Sama (Mizuyomi) | FR | VF and VOSTFR from `anime-sama.to` |
 
 These are Android extensions for Aniyomi. Their Kotlin adapters reuse the site behavior learned in Miwayomi and the standalone Apple TV client, including AnimeKai player responses, per-mirror headers, and Anime-Sama season and episode parsing. Anime-Sama puts both languages in the video list for one episode, with one progress entry across languages. Each extension has its own package and source ID so it can coexist with similarly named extensions.
+
+## 14.4
+
+All three extensions now use the Mizuyomi name in Android and Aniyomi. Update the installed extensions in place. Keep the existing package names, source IDs and signing key for future releases so saved titles stay linked.
 
 ## 14.3
 
@@ -34,7 +38,7 @@ The [public distribution repo](https://github.com/TyranitarTar/AnimeTV-Aniyomi-R
 https://raw.githubusercontent.com/TyranitarTar/AnimeTV-Aniyomi-Repo/repo/index.min.json
 ```
 
-Dispatch **Build Aniyomi extensions** with **release** enabled to create a signed candidate. The workflow reads `ANIYOMI_SIGNING_KEY_BASE64`, `ANIYOMI_KEYSTORE_PASSWORD`, `ANIYOMI_KEY_ALIAS`, and `ANIYOMI_KEY_PASSWORD`. Keep the signing key for future updates and raise the extension's `versionCode` and matching `versionName` in the Gradle file for each release. `package_feed.py` verifies the APK signatures and records the shared signer fingerprint in `repo.json`.
+Dispatch **Build Mizuyomi Android extensions** with **release** enabled to create a signed candidate. The workflow reads `ANIYOMI_SIGNING_KEY_BASE64`, `ANIYOMI_KEYSTORE_PASSWORD`, `ANIYOMI_KEY_ALIAS`, and `ANIYOMI_KEY_PASSWORD`. Keep the signing key for future updates and raise the extension's `versionCode` and matching `versionName` in the Gradle file for each release. `package_feed.py` verifies the APK signatures and records the shared signer fingerprint in `repo.json`.
 
 Publish a verified release candidate to the distribution repo's `repo` branch in one commit so the index and its referenced files become available together.
 
