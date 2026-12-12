@@ -376,56 +376,96 @@ enum CaptionEdge: String, CaseIterable {
 
 @MainActor
 private final class CaptionOverlay: UIView {
-    private let label = UILabel()
+    private var captions: [SubtitleTimeline.Caption] = []
     var edge = CaptionEdge(rawValue: UserDefaults.standard.string(forKey: "captionEdge") ?? "") ?? .bottom {
-        didSet { setNeedsLayout() }
+        didSet { setNeedsDisplay() }
     }
 
-    func show(_ text: String?) {
-        guard label.text != text else { return }
-        if label.superview == nil {
-            label.numberOfLines = 0
-            label.textAlignment = .left
-            label.layer.shadowColor = UIColor.black.cgColor
-            label.layer.shadowOpacity = 0.9
-            label.layer.shadowOffset = CGSize(width: 0, height: 2)
-            label.layer.shadowRadius = 3
-            addSubview(label)
-        }
-        label.attributedText = text.map {
-            NSAttributedString(string: $0, attributes: [
-                .foregroundColor: UIColor.white, .strokeColor: UIColor.black, .strokeWidth: -4
-            ])
-        }
-        setNeedsLayout()
+    func show(_ next: [SubtitleTimeline.Caption]) {
+        guard captions != next else { return }
+        captions = next
+        setNeedsDisplay()
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0 else { return }
+    override func draw(_ rect: CGRect) {
+        guard !captions.isEmpty, let context = UIGraphicsGetCurrentContext() else { return }
         let sideways = edge == .left || edge == .right
         let width = sideways ? bounds.height : bounds.width
         let height = sideways ? bounds.width : bounds.height
-        let font = UIFont.systemFont(ofSize: bounds.height * 0.028, weight: .semibold)
-        label.font = font
-        let column = width * (sideways ? 0.86 : 0.68)
-        let measured = label.sizeThatFits(CGSize(width: column, height: .greatestFiniteMagnitude))
-        let inset = height * 0.03
-        // Reserve three lines so wrapping never shifts the first line upward.
-        let start = edge == .top ? inset : height - inset - max(ceil(font.lineHeight * 3), measured.height)
-        let center = max(inset, start) + measured.height / 2
-        label.bounds = CGRect(x: 0, y: 0, width: column, height: measured.height)
-        switch edge {
-        case .bottom, .top:
-            label.transform = .identity
-            label.center = CGPoint(x: bounds.midX, y: center)
-        case .left:
-            label.transform = CGAffineTransform(rotationAngle: .pi / 2)
-            label.center = CGPoint(x: bounds.width - center, y: bounds.midY)
-        case .right:
-            label.transform = CGAffineTransform(rotationAngle: -.pi / 2)
-            label.center = CGPoint(x: center, y: bounds.midY)
+        if sideways {
+            context.translateBy(x: bounds.midX, y: bounds.midY)
+            context.rotate(by: edge == .left ? .pi / 2 : -.pi / 2)
+            context.translateBy(x: -width / 2, y: -height / 2)
         }
+        context.setLineJoin(.round)
+        // The ASS dialogue style uses a 640 x 360 canvas. The attached Roboto
+        // fonts have 2048 units per em and Windows ascent + descent of 2701.
+        let scale = bounds.height / 360
+        let lineHeight = 26 * scale
+        let size = lineHeight * 2048 / 2701
+        let margin = 23 * scale
+        let maxWidth = width * 600 / 640
+        for top in [false, true] {
+            var lines: [(text: NSString, font: UIFont)] = []
+            for caption in captions where caption.top == top {
+                let name = caption.italic ? "Roboto-MediumItalic" : "Roboto-Medium"
+                let font = UIFont(name: name, size: size) ?? UIFont.systemFont(ofSize: size, weight: .medium)
+                for paragraph in caption.text.components(separatedBy: "\n") {
+                    for line in wrapped(paragraph, font: font, width: maxWidth) {
+                        lines.append((line as NSString, font))
+                    }
+                }
+            }
+            let atTop = edge == .top ? !top : top
+            let origin = atTop ? margin : max(margin, height - margin - CGFloat(lines.count) * lineHeight)
+            for (index, line) in lines.enumerated() {
+                let baseline = origin + CGFloat(index) * lineHeight + lineHeight * 2146 / 2701
+                let x = (width - line.text.size(withAttributes: [.font: line.font]).width) / 2
+                let point = CGPoint(x: x, y: baseline - line.font.ascender)
+                // Paint the outline first so the fill keeps the original stem weight.
+                line.text.draw(at: point, withAttributes: [
+                    .font: line.font, .strokeColor: UIColor.black, .strokeWidth: 100 * 2 * 1.3 * scale / size
+                ])
+                line.text.draw(at: point, withAttributes: [.font: line.font, .foregroundColor: UIColor.white])
+            }
+        }
+    }
+
+    private func wrapped(_ text: String, font: UIFont, width: CGFloat) -> [String] {
+        func measure(_ value: String) -> CGFloat {
+            (value as NSString).size(withAttributes: [.font: font]).width
+        }
+        let words = text.split(whereSeparator: \.isWhitespace)
+        var lines: [String] = []
+        var line = ""
+        for word in words {
+            let candidate = line.isEmpty ? String(word) : line + " " + word
+            if measure(candidate) <= width {
+                line = candidate
+                continue
+            }
+            if !line.isEmpty { lines.append(line) }
+            line = ""
+            for character in word {
+                if !line.isEmpty, measure(line + String(character)) > width {
+                    lines.append(line)
+                    line = ""
+                }
+                line.append(character)
+            }
+        }
+        if !line.isEmpty { lines.append(line) }
+        // ASS WrapStyle 0 balances adjacent lines, preferring a longer first line.
+        for index in lines.indices.dropLast().reversed() {
+            while let space = lines[index].lastIndex(of: " ") {
+                let upper = String(lines[index][..<space])
+                let lower = String(lines[index][lines[index].index(after: space)...]) + " " + lines[index + 1]
+                guard measure(lower) <= width, measure(upper) >= measure(lower) else { break }
+                lines[index] = upper
+                lines[index + 1] = lower
+            }
+        }
+        return lines
     }
 }
 
@@ -513,6 +553,9 @@ private final class PlayerSubtitles {
     }
 
     private func configureCaption(in overlay: UIView) {
+        caption.isOpaque = false
+        caption.backgroundColor = .clear
+        caption.contentMode = .redraw
         caption.isUserInteractionEnabled = false
         caption.frame = overlay.bounds
         caption.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -656,10 +699,10 @@ private final class PlayerSubtitles {
             configureCaption(in: overlay)
         }
         let seconds = player.currentTime().seconds
-        let text = timeline?.text(at: seconds, translations: translationBuffer?.translations ?? [:],
+        let visible = timeline?.captions(at: seconds, translations: translationBuffer?.translations ?? [:],
                                   showOriginal: translationBuffer == nil || translationUnavailable
                                     || SubtitleTranslationPreference.englishFallback)
-        caption.show(text)
+        caption.show(visible ?? [])
         translateAhead(at: seconds)
     }
 

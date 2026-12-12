@@ -4,6 +4,11 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>Mizuyomi</string>
+    <key>UIAppFonts</key>
+    <array>
+        <string>Roboto-Medium.ttf</string>
+        <string>Roboto-MediumItalic.ttf</string>
+    </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Mizuyomi connects to your Miwayomi server to translate subtitles.</string>
     <key>NSAppTransportSecurity</key>

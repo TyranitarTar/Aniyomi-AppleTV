@@ -25,6 +25,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
+Roboto Medium and Roboto Medium Italic, version 2.138 (Apache 2.0)
+Copyright 2011 Google Inc. All Rights Reserved.
+
 Yuzono AnikotoTheme, adapted for Swift (Apache 2.0)
 https://github.com/yuzono/anime-extensions/tree/master/lib-multisrc/anikototheme
 

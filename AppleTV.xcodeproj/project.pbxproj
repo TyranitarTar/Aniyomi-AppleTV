@@ -18,6 +18,8 @@
 		A10000000000000000000010 /* MediaRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* MediaRelay.swift */; };
 		A10000000000000000000011 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000002 /* SwiftSoup */; };
 		A10000000000000000000012 /* ThirdPartyLicenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* ThirdPartyLicenses.txt */; };
+		A10000000000000000000014 /* Roboto-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014; };
+		A10000000000000000000015 /* Roboto-MediumItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +36,8 @@
 		A20000000000000000000011 /* StandaloneModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandaloneModels.swift; sourceTree = "<group>"; };
 		A20000000000000000000012 /* MediaRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRelay.swift; sourceTree = "<group>"; };
 		A20000000000000000000013 /* ThirdPartyLicenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyLicenses.txt; sourceTree = "<group>"; };
+		A20000000000000000000014 /* Roboto-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Roboto-Medium.ttf"; sourceTree = "<group>"; };
+		A20000000000000000000015 /* Roboto-MediumItalic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Roboto-MediumItalic.ttf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -65,6 +69,8 @@
 				A20000000000000000000010 /* NativeCatalogue.swift */,
 				A20000000000000000000011 /* StandaloneModels.swift */,
 				A20000000000000000000012 /* MediaRelay.swift */,
+				A20000000000000000000014 /* Roboto-Medium.ttf */,
+				A20000000000000000000015 /* Roboto-MediumItalic.ttf */,
 				A20000000000000000000013 /* ThirdPartyLicenses.txt */,
 			);
 			path = AppleTV;
@@ -123,7 +129,7 @@
 		A30000000000000000000003 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A10000000000000000000007 /* Assets.xcassets in Resources */, A10000000000000000000012 /* ThirdPartyLicenses.txt in Resources */);
+			files = (A10000000000000000000007 /* Assets.xcassets in Resources */, A10000000000000000000014 /* Roboto-Medium.ttf in Resources */, A10000000000000000000015 /* Roboto-MediumItalic.ttf in Resources */, A10000000000000000000012 /* ThirdPartyLicenses.txt in Resources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -175,7 +181,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppleTV/Info.plist;
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.4.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.aniyomiviewer.tvos;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
@@ -192,7 +198,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppleTV/Info.plist;
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.4.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.aniyomiviewer.tvos;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";

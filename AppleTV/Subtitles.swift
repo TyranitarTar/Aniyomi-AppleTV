@@ -62,8 +62,14 @@ struct SubtitleTimeline {
         }
     }
 
-    func text(at seconds: Double, translations: [Int: String] = [:], showOriginal: Bool = true) -> String? {
-        guard seconds.isFinite, seconds >= 0 else { return nil }
+    struct Caption: Equatable {
+        let text: String
+        let italic: Bool
+        let top: Bool
+    }
+
+    func captions(at seconds: Double, translations: [Int: String] = [:], showOriginal: Bool = true) -> [Caption] {
+        guard seconds.isFinite, seconds >= 0 else { return [] }
         var lower = 0
         var upper = cues.count
         while lower < upper {
@@ -71,19 +77,15 @@ struct SubtitleTimeline {
             if cues[middle].start <= seconds { lower = middle + 1 } else { upper = middle }
         }
         var index = lower - 1
-        var visible: [String] = []
+        var visible: [Caption] = []
         while index >= 0 && latestEnd[index] > seconds {
-            if cues[index].end > seconds {
-                if let translated = translations[index] {
-                    visible.append(translated)
-                } else if showOriginal {
-                    visible.append(cues[index].text)
-                }
+            let cue = cues[index]
+            if cue.end > seconds, let text = translations[index] ?? (showOriginal ? cue.text : nil) {
+                visible.append(Caption(text: text, italic: cue.italic, top: cue.top))
             }
             index -= 1
         }
-        guard !visible.isEmpty else { return nil }
-        return visible.reversed().joined(separator: "\n")
+        return visible.reversed()
     }
 
     private static func timedTextCues(_ lines: [String]) -> [Cue] {
@@ -94,7 +96,10 @@ struct SubtitleTimeline {
             guard let timingLine = block.prefix(2).firstIndex(where: { $0.contains("-->") }) else { return nil }
             let timing = block[timingLine].components(separatedBy: "-->")
             guard timing.count == 2, let end = timing[1].split(whereSeparator: \.isWhitespace).first else { return nil }
-            return cue(start: timing[0], end: String(end), text: plainText(block.suffix(from: timingLine + 1).joined(separator: "\n")))
+            let raw = block.suffix(from: timingLine + 1).joined(separator: "\n")
+            return cue(start: timing[0], end: String(end), text: plainText(raw),
+                       italic: raw.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("<i>"),
+                       top: raw.contains("\\an8") || timing[1].contains("line:0%"))
         }
     }
 
@@ -123,16 +128,21 @@ struct SubtitleTimeline {
                     .replacingOccurrences(of: "\\N", with: "\n")
                     .replacingOccurrences(of: "\\n", with: "\n")
                     .replacingOccurrences(of: "\\h", with: "\u{00a0}")
-                if let entry = cue(start: String(fields[start]), end: String(fields[end]), text: text) { result.append(entry) }
+                let style = columns.firstIndex(of: "style").map { fields[$0].lowercased() } ?? ""
+                if let entry = cue(start: String(fields[start]), end: String(fields[end]), text: text,
+                                   italic: style.contains("italic") || value.hasPrefix("{\\i1}"),
+                                   top: style.hasSuffix("top") || value.contains("\\an8")) {
+                    result.append(entry)
+                }
             }
         }
         return result
     }
 
-    private static func cue(start: String, end: String, text: String) -> Cue? {
+    private static func cue(start: String, end: String, text: String, italic: Bool, top: Bool) -> Cue? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let first = timestamp(start), let last = timestamp(end), last > first else { return nil }
-        return Cue(start: first, end: last, text: text)
+        return Cue(start: first, end: last, text: text, italic: italic, top: top)
     }
 
     private static func timestamp(_ raw: String) -> Double? {
@@ -158,6 +168,8 @@ struct SubtitleTimeline {
         let start: Double
         let end: Double
         let text: String
+        let italic: Bool
+        let top: Bool
     }
 }
 
