@@ -22,6 +22,11 @@ xcodebuild \
 
 app="$work/Build/Build/Products/Release-appletvos/AppleTV.app"
 plist="$app/Info.plist"
+# Xcode generates the short bundle name from the AppleTV target. Keep the
+# executable path stable and match the fallback name to the Home Screen label.
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")" == Mizuyomi ]]
+/usr/libexec/PlistBuddy -c 'Set :CFBundleName Mizuyomi' "$plist"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$plist")" == Mizuyomi ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")" == AppleTVOS ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$plist")" == 3 ]]
 executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
