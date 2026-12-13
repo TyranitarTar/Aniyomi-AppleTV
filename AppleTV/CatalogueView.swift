@@ -281,7 +281,6 @@ struct SeriesScreen: View {
     @State private var loadingEpisodes = false
     @State private var launch: EpisodeLaunch?
     @State private var lastEpisodeID: String?
-    @State private var favoriteError = false
     @FocusState private var episodeFocus: String?
 
     private var shown: Series { details?.series ?? series }
@@ -296,11 +295,10 @@ struct SeriesScreen: View {
                     VStack(alignment: .leading, spacing: 16) {
                         Text(shown.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                         Text(series.provider.name).foregroundStyle(.secondary)
-                        Button(library.isFavorite(series) ? "Remove Favorite" : "Add to Favorites",
-                               systemImage: library.isFavorite(series) ? "heart.fill" : "heart") {
-                            favoriteError = !library.toggleFavorite(shown)
+                        FavoriteAction(series: shown)
+                        if let entry = library.resumableEpisode(for: shown), entry.hiddenFromContinueWatching == true {
+                            ContinueWatchingAction(entry: entry)
                         }
-                        if favoriteError { Text("The favorites library is full.").foregroundStyle(.secondary) }
                         if let summary = shown.synopsis { Text(summary).foregroundStyle(.secondary).lineLimit(5) }
                     }
                 }
@@ -373,11 +371,15 @@ struct SeriesScreen: View {
         }
     }
 
-    private func watchAction(_ episode: SeriesEpisode, state: SavedEpisode?) -> some View {
-        Button(state?.watched == true ? "Mark Unwatched" : "Mark Watched") {
+    @ViewBuilder private func watchAction(_ episode: SeriesEpisode, state: SavedEpisode?) -> some View {
+        Button(state?.watched == true ? "Mark Unwatched" : "Mark Watched",
+               systemImage: state?.watched == true ? "arrow.uturn.backward" : "checkmark.circle") {
             let finished = state?.watched != true
             library.record(shown, episode, seconds: finished ? (state?.seconds ?? 0) : 0,
                            duration: state?.duration, watched: finished)
+        }
+        if let state, library.resumableEpisode(for: shown)?.id == state.id {
+            ContinueWatchingAction(entry: state)
         }
     }
 
@@ -575,6 +577,7 @@ struct SeriesGrid: View {
 
 private struct SeriesLink: View {
     let series: Series
+    @EnvironmentObject private var library: LibraryStore
     var posterWidth: CGFloat?
 
     var body: some View {
@@ -592,6 +595,12 @@ private struct SeriesLink: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.card)
+        .contextMenu {
+            FavoriteAction(series: series)
+            if let entry = library.resumableEpisode(for: series) {
+                ContinueWatchingAction(entry: entry)
+            }
+        }
     }
 }
 

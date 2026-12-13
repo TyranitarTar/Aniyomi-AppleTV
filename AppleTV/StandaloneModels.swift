@@ -96,6 +96,8 @@ struct SavedEpisode: Codable, Identifiable {
     var duration: Double?
     var watched: Bool
     var updated: Date
+    var hiddenFromContinueWatching: Bool?
+    var canResume: Bool { !watched && seconds >= 5 }
 
     var id: String { "\(series.id):\(episode.id)" }
 
@@ -123,6 +125,26 @@ struct LocalLibrary {
         for index in data.history.indices where (data.history[index].fraction ?? 0) >= 0.8 {
             data.history[index].watched = true
         }
+    }
+
+    var continueWatching: [SavedEpisode] {
+        var seen = Set<String>()
+        return data.history.filter {
+            $0.canResume && $0.hiddenFromContinueWatching != true
+                && seen.insert($0.series.id).inserted
+        }
+    }
+
+    func resumableEpisode(for series: Series) -> SavedEpisode? {
+        data.history.first { $0.series.id == series.id && $0.canResume }
+    }
+
+    mutating func setContinueWatching(_ visible: Bool, for series: Series) {
+        var next = data
+        for index in next.history.indices where next.history[index].series.id == series.id && next.history[index].canResume {
+            next.history[index].hiddenFromContinueWatching = visible ? nil : true
+        }
+        _ = save(next)
     }
 
     mutating func toggleFavorite(_ series: Series) -> Bool {

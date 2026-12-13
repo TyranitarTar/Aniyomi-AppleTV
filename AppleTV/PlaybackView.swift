@@ -132,14 +132,6 @@ private struct NativePlayer: UIViewControllerRepresentable {
             self.controller = controller
             controller.player = player
             controller.delegate = self
-            controller.speeds = PlaybackSpeedPreference.rates.map { rate in
-                let label = rate.formatted(.number.precision(.fractionLength(0...2)))
-                return AVPlaybackSpeed(rate: rate, localizedName: "\(label)×")
-            }
-            player.defaultRate = PlaybackSpeedPreference.restore()
-            speed = player.observe(\.defaultRate, options: [.new]) { _, change in
-                if let rate = change.newValue { PlaybackSpeedPreference.remember(rate) }
-            }
             captions = PlayerSubtitles(controller: controller, player: player) { [weak self] in
                 self?.updateMenus()
             }
@@ -152,6 +144,24 @@ private struct NativePlayer: UIViewControllerRepresentable {
                                                        queue: .main) { [weak self] _ in
                     Task { @MainActor in self?.saveProgress() }
                 }
+            }
+        }
+
+        private func configureSpeeds(canFastForward: Bool) {
+            // A stream-specific limit must not overwrite the user's preferred rate.
+            speed?.invalidate()
+            let rates = PlaybackSpeedPreference.availableRates(canFastForward: canFastForward)
+            controller?.speeds = rates.map { rate in
+                let label = rate.formatted(.number.precision(.fractionLength(0...2)))
+                return AVPlaybackSpeed(rate: rate, localizedName: "\(label)×")
+            }
+            let preferred = PlaybackSpeedPreference.restore()
+            let effective = rates.contains(preferred) ? preferred : 2
+            let active = player.rate > 0
+            player.defaultRate = effective
+            if active, player.rate != effective { player.rate = effective }
+            speed = player.observe(\.defaultRate, options: [.new]) { _, change in
+                if let rate = change.newValue { PlaybackSpeedPreference.remember(rate) }
             }
         }
 
@@ -170,7 +180,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
             stopObservingItem()
             player.pause()
             let item = AVPlayerItem(url: video.url)
-            item.audioTimePitchAlgorithm = .timeDomain
+            item.audioTimePitchAlgorithm = .spectral
+            configureSpeeds(canFastForward: false)
             let title = AVMutableMetadataItem()
             title.identifier = .commonIdentifierTitle
             title.value = video.title as NSString
@@ -234,7 +245,6 @@ private struct NativePlayer: UIViewControllerRepresentable {
             saveProgress(deferred: true)
             if let clock { player.removeTimeObserver(clock) }
             clock = nil
-            PlaybackSpeedPreference.remember(player.defaultRate)
             speed?.invalidate()
             stopObservingItem()
             captions?.stop()
@@ -269,6 +279,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
 
         private func updateStatus(_ status: AVPlayerItem.Status, for item: AVPlayerItem) {
             guard player.currentItem === item else { return }
+            if status == .readyToPlay, !failed, item.canPlayFastForward {
+                configureSpeeds(canFastForward: true)
+            }
             if status == .failed {
                 reportFailure(item.error?.localizedDescription ?? "The video could not be loaded.", for: item)
             } else if status == .readyToPlay, !failed, !restoringPosition, let resume {

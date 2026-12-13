@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct AnimeTVApp: App {
+struct MizuyomiApp: App {
     var body: some Scene {
         WindowGroup {
             HomeView()
@@ -50,6 +50,9 @@ private struct HomeView: View {
         }
         .environmentObject(library)
         .environmentObject(catalogue)
+        .alert("The favorites library is full.", isPresented: $library.favoriteError) {
+            Button("OK", role: .cancel) {}
+        }
         .task(id: sources) { await catalogue.refresh(sources) }
         .onChange(of: section) { _, tab in
             if tab == .home || tab == .browse { Task { await catalogue.refresh(sources) } }
@@ -73,6 +76,7 @@ private struct HomeScreen: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var catalogue: CatalogueStore
     @State private var playback: EpisodeLaunch?
+    @State private var details: Series?
 
     private var featured: Series? {
         library.continueWatching.first?.series
@@ -85,7 +89,7 @@ private struct HomeScreen: View {
             VStack(alignment: .leading, spacing: 40) {
                 hero
                 if !library.continueWatching.isEmpty {
-                    ContinueShelf { playback = EpisodeLaunch(saved: $0) }
+                    ContinueShelf(details: $details) { playback = EpisodeLaunch(saved: $0) }
                 }
                 if !library.favorites.isEmpty {
                     SeriesShelf(title: "Favorites", shows: library.favorites)
@@ -108,6 +112,7 @@ private struct HomeScreen: View {
             .padding(.bottom, 56)
         }
         .background { TVBackdrop() }
+        .navigationDestination(item: $details) { SeriesScreen(series: $0) }
         .fullScreenCover(item: $playback) { launch in
             EpisodePlayer(launch: launch) { playback = nil }
         }
@@ -136,7 +141,7 @@ private struct HomeScreen: View {
             }
 
             VStack(alignment: .leading, spacing: 18) {
-                Text(featured?.title ?? "Mizuyomi").font(.largeTitle.bold()).lineLimit(2)
+                Text(featured?.title ?? "Find your next series").font(.largeTitle.bold()).lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 if let resume {
                     Text("\(resume.episode.title) · \(resume.series.provider.name)")
@@ -150,6 +155,9 @@ private struct HomeScreen: View {
                             playback = EpisodeLaunch(saved: resume)
                         }
                         .buttonStyle(.borderedProminent)
+                        .contextMenu {
+                            ResumeActions(entry: resume) { details = resume.series }
+                        }
                     }
                     if let featured {
                         NavigationLink {
@@ -169,8 +177,11 @@ private struct HomeScreen: View {
         .frame(height: 366)
         .clipShape(.rect(cornerRadius: 28))
         .overlay(alignment: .topTrailing) {
-            Button(action: settings) { Image(systemName: "gearshape").accessibilityLabel("Settings") }
-                .padding(26)
+            HStack(spacing: 18) {
+                Text("Mizuyomi").font(.headline.bold()).shadow(radius: 4)
+                Button(action: settings) { Image(systemName: "gearshape").accessibilityLabel("Settings") }
+            }
+            .padding(26)
         }
         .focusSection()
     }
@@ -204,7 +215,10 @@ private struct SettingsScreen: View {
                     Text("VOSTFR").tag(LanguageVersion.vostfr.rawValue)
                     Text("VF").tag(LanguageVersion.vf.rawValue)
                 }
+                Text("Playback").font(.title2.bold())
                 Toggle("Automatically play the next episode", isOn: $autoplay)
+                Text("Speeds above 2× are experimental. Some streams stop at 2× or lose audio at higher speeds.")
+                    .font(.callout).foregroundStyle(.secondary)
                 Text("Subtitles").font(.title2.bold())
                 Toggle("Show subtitles automatically", isOn: $automaticSubtitles)
                 Picker("Subtitle position", selection: $captionEdge) {
@@ -218,8 +232,8 @@ private struct SettingsScreen: View {
                     Text("French").tag("fr")
                 }
                 Text("Danish Translation").font(.title2.bold())
-                TextField("Miwayomi server URL", text: $translationAddress)
-                    .accessibilityLabel("Miwayomi server URL")
+                TextField("Translation server URL", text: $translationAddress)
+                    .accessibilityLabel("Translation server URL")
                     .onChange(of: translationAddress) { _, _ in translationStatus = nil }
                 HStack(spacing: 24) {
                     Button("Check Translator", action: checkTranslator)

@@ -39,6 +39,10 @@ enum PlaybackSpeedPreference {
     static let rates: [Float] = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3]
     private static let key = "playbackSpeed"
 
+    static func availableRates(canFastForward: Bool) -> [Float] {
+        canFastForward ? rates : rates.filter { $0 <= 2 }
+    }
+
     static func restore(from defaults: UserDefaults = .standard) -> Float {
         let rate = defaults.float(forKey: key)
         return rates.contains(rate) ? rate : 1

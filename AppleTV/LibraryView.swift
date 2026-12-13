@@ -6,14 +6,18 @@ final class LibraryStore: ObservableObject {
     private let editionStorageKey = "standaloneEditions"
 
     var favorites: [Series] { library.data.favorites }
-    var continueWatching: [SavedEpisode] {
-        var seen = Set<String>()
-        return library.data.history.filter { !$0.watched && $0.seconds >= 5 && seen.insert($0.series.id).inserted }
+    var continueWatching: [SavedEpisode] { library.continueWatching }
+    @Published var favoriteError = false
+
+    func resumableEpisode(for series: Series) -> SavedEpisode? { library.resumableEpisode(for: series) }
+
+    func setContinueWatching(_ visible: Bool, for series: Series) {
+        library.setContinueWatching(visible, for: series)
     }
 
     func isFavorite(_ series: Series) -> Bool { favorites.contains { $0.id == series.id } }
 
-    func toggleFavorite(_ series: Series) -> Bool { library.toggleFavorite(series) }
+    func toggleFavorite(_ series: Series) { favoriteError = !library.toggleFavorite(series) }
 
     func progress(_ series: Series, _ episode: SeriesEpisode) -> SavedEpisode? {
         library.data.history.first { $0.series.id == series.id && $0.episode.id == episode.id }
@@ -42,10 +46,52 @@ final class LibraryStore: ObservableObject {
     }
 }
 
+struct FavoriteAction: View {
+    let series: Series
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let saved = library.isFavorite(series)
+        Button(saved ? "Remove from Favorites" : "Add to Favorites",
+               systemImage: saved ? "heart.slash" : "heart") {
+            library.toggleFavorite(series)
+        }
+    }
+}
+
+struct ContinueWatchingAction: View {
+    let entry: SavedEpisode
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let hidden = entry.hiddenFromContinueWatching == true
+        Button(hidden ? "Restore to Continue Watching" : "Remove from Continue Watching",
+               systemImage: hidden ? "plus.circle" : "minus.circle") {
+            library.setContinueWatching(hidden, for: entry.series)
+        }
+    }
+}
+
+struct ResumeActions: View {
+    let entry: SavedEpisode
+    let showDetails: () -> Void
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        Button("Series Details", systemImage: "info.circle", action: showDetails)
+        FavoriteAction(series: entry.series)
+        Button("Mark Episode Watched", systemImage: "checkmark.circle") {
+            library.record(entry.series, entry.episode, seconds: entry.seconds, duration: entry.duration, watched: true)
+        }
+        ContinueWatchingAction(entry: entry)
+    }
+}
+
 struct LibraryScreen: View {
     let browse: () -> Void
     @EnvironmentObject private var library: LibraryStore
     @State private var playback: EpisodeLaunch?
+    @State private var details: Series?
     @State private var alphabetical = false
 
     private var favorites: [Series] {
@@ -60,7 +106,7 @@ struct LibraryScreen: View {
             VStack(alignment: .leading, spacing: 40) {
                 Text("Library").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 if !library.continueWatching.isEmpty {
-                    ContinueShelf { playback = EpisodeLaunch(saved: $0) }
+                    ContinueShelf(details: $details) { playback = EpisodeLaunch(saved: $0) }
                 }
                 HStack(spacing: 24) {
                     Text("Favorites").font(.title2.bold())
@@ -81,6 +127,7 @@ struct LibraryScreen: View {
             .padding(64)
         }
         .background { TVBackdrop() }
+        .navigationDestination(item: $details) { SeriesScreen(series: $0) }
         .fullScreenCover(item: $playback) { launch in
             EpisodePlayer(launch: launch) { playback = nil }
         }
@@ -88,6 +135,7 @@ struct LibraryScreen: View {
 }
 
 struct ContinueShelf: View {
+    @Binding var details: Series?
     let play: (SavedEpisode) -> Void
     @EnvironmentObject private var library: LibraryStore
 
@@ -99,7 +147,8 @@ struct ContinueShelf: View {
                     ForEach(library.continueWatching) { entry in
                         Button { play(entry) } label: {
                             VStack(alignment: .leading, spacing: 10) {
-                                Artwork(url: entry.series.backdrop ?? entry.series.poster, tint: entry.series.provider)
+                                Artwork(url: entry.series.backdrop ?? entry.series.poster, tint: entry.series.provider,
+                                        fallback: entry.series.poster)
                                     .frame(width: 350, height: 190)
                                     .overlay(alignment: .bottom) {
                                         if let fraction = entry.fraction {
@@ -114,6 +163,9 @@ struct ContinueShelf: View {
                             .frame(width: 350, alignment: .leading)
                         }
                         .buttonStyle(.card)
+                        .contextMenu {
+                            ResumeActions(entry: entry) { details = entry.series }
+                        }
                     }
                 }
                 .padding(.vertical, 16)
