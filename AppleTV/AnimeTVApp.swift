@@ -54,10 +54,13 @@ private struct HomeView: View {
             Button("OK", role: .cancel) {}
         }
         .task(id: sources) { await catalogue.refresh(sources) }
+        .task(id: sources) { await library.refreshUpcoming(sources) }
         .onChange(of: section) { _, tab in
+            if tab == .home || tab == .library { Task { await library.refreshUpcoming(sources) } }
             if tab == .home || tab == .browse { Task { await catalogue.refresh(sources) } }
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await library.refreshUpcoming(sources) } }
             if phase == .active { Task { await catalogue.refresh(sources) } }
         }
         .sheet(isPresented: $settings) {
@@ -151,7 +154,7 @@ private struct HomeScreen: View {
                 }
                 HStack(spacing: 24) {
                     if let resume {
-                        Button("Resume \(resume.episode.title)", systemImage: "play.fill") {
+                        Button(resume.isUpNext ? "Play Next Episode" : "Resume Playing", systemImage: "play.fill") {
                             playback = EpisodeLaunch(saved: resume)
                         }
                         .buttonStyle(.borderedProminent)

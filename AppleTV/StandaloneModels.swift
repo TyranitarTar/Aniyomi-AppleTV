@@ -1,5 +1,14 @@
 import Foundation
 
+extension URL {
+    var currentCatalogueURL: URL {
+        guard host == "anime-sama.to", scheme == "https",
+              var parts = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return self }
+        parts.host = "anime-sama.tv"
+        return parts.url ?? self
+    }
+}
+
 enum AnimeProvider: String, CaseIterable, Codable, Identifiable, Sendable {
     case animeKai, animePaheNG, animePahe, animeSama
 
@@ -54,7 +63,8 @@ struct Edition: Codable, Hashable, Identifiable, Sendable {
     let language: LanguageVersion
     let page: URL
 
-    var id: String { page.absoluteString }
+    // Keep previous edition choices and episode history across the domain move.
+    var id: String { page.currentCatalogueURL.absoluteString.replacingOccurrences(of: "https://anime-sama.tv/", with: "https://anime-sama.to/") }
 }
 
 enum LanguageVersion: String, Codable, CaseIterable, Sendable {
@@ -97,6 +107,8 @@ struct SavedEpisode: Codable, Identifiable {
     var watched: Bool
     var updated: Date
     var hiddenFromContinueWatching: Bool?
+    var nextEpisode: SeriesEpisode?
+    var isUpNext: Bool { !watched && seconds == 0 }
     var canResume: Bool { !watched && seconds >= 5 }
 
     var id: String { "\(series.id):\(episode.id)" }
@@ -127,21 +139,48 @@ struct LocalLibrary {
         }
     }
 
-    var continueWatching: [SavedEpisode] {
+    var latestEntries: [SavedEpisode] {
         var seen = Set<String>()
-        return data.history.filter {
-            $0.canResume && $0.hiddenFromContinueWatching != true
-                && seen.insert($0.series.id).inserted
+        return data.history.filter { seen.insert($0.series.id).inserted }
+    }
+
+    var continueWatching: [SavedEpisode] {
+        latestEntries.compactMap { entry in
+            guard entry.hiddenFromContinueWatching != true else { return nil }
+            return suggestion(entry)
         }
     }
 
+    private func suggestion(_ entry: SavedEpisode) -> SavedEpisode? {
+        if entry.canResume { return entry }
+        guard entry.watched, let next = entry.nextEpisode else { return nil }
+        let previous = data.history.first { $0.series.id == entry.series.id && $0.episode.id == next.id }
+        guard previous?.watched != true else { return nil }
+        return SavedEpisode(series: entry.series, episode: next, seconds: previous?.seconds ?? 0,
+                            duration: previous?.duration, watched: false, updated: entry.updated,
+                            hiddenFromContinueWatching: entry.hiddenFromContinueWatching)
+    }
+
     func resumableEpisode(for series: Series) -> SavedEpisode? {
-        data.history.first { $0.series.id == series.id && $0.canResume }
+        data.history.first { $0.series.id == series.id }.flatMap(suggestion)
+    }
+
+    mutating func updateQueue(_ queue: [SeriesEpisode], for series: Series) {
+        guard let index = data.history.firstIndex(where: { $0.series.id == series.id }) else { return }
+        let entry = data.history[index]
+        guard entry.hiddenFromContinueWatching != true,
+              let current = queue.firstIndex(where: { $0.id == entry.episode.id }) else { return }
+        let watched = Set(data.history.filter { $0.series.id == series.id && $0.watched }.map { $0.episode.id })
+        let upcoming = queue.dropFirst(current + 1).first { !watched.contains($0.id) }
+        guard upcoming != entry.nextEpisode else { return }
+        var next = data
+        next.history[index].nextEpisode = upcoming
+        _ = save(next)
     }
 
     mutating func setContinueWatching(_ visible: Bool, for series: Series) {
         var next = data
-        for index in next.history.indices where next.history[index].series.id == series.id && next.history[index].canResume {
+        for index in next.history.indices where next.history[index].series.id == series.id {
             next.history[index].hiddenFromContinueWatching = visible ? nil : true
         }
         _ = save(next)
@@ -158,7 +197,7 @@ struct LocalLibrary {
     }
 
     mutating func record(_ series: Series, episode: SeriesEpisode, seconds: Double,
-                         duration: Double?, watched: Bool? = nil) {
+                         duration: Double?, watched: Bool? = nil, queue: [SeriesEpisode] = []) {
         guard seconds.isFinite, seconds >= 0 else { return }
         let previous = data.history.first { $0.series.id == series.id && $0.episode.id == episode.id }
         let length = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? previous?.duration
@@ -166,12 +205,13 @@ struct LocalLibrary {
         let isWatched = watched ?? (previous?.watched == true || reachedEnd)
         guard seconds >= 5 || previous != nil || watched != nil || reachedEnd else { return }
         let entry = SavedEpisode(series: compact(series), episode: episode, seconds: seconds,
-                                 duration: length, watched: isWatched, updated: Date())
+                                 duration: length, watched: isWatched, updated: Date(), nextEpisode: previous?.nextEpisode)
         var next = data
         next.history.removeAll { $0.id == entry.id }
         next.history.insert(entry, at: 0)
         if next.history.count > historyLimit { next.history.removeLast(next.history.count - historyLimit) }
         _ = save(next)
+        if !queue.isEmpty { updateQueue(queue, for: series) }
     }
 
     private func compact(_ series: Series) -> Series {

@@ -62,6 +62,7 @@ struct BrowseScreen: View {
 
 struct SourceShelf: View {
     let provider: AnimeProvider
+    @AppStorage("disabledProviders") private var disabledProviders = ""
     @EnvironmentObject private var catalogue: CatalogueStore
 
     var body: some View {
@@ -83,6 +84,9 @@ struct SourceShelf: View {
                 HStack(spacing: 24) {
                     Text(error).font(.callout).foregroundStyle(.secondary)
                     Button("Retry") { Task { await catalogue.refresh(provider) } }
+                    if provider == .animePahe, !disabledProviders.split(separator: ",").contains("animePaheNG") {
+                        NavigationLink("Browse AnimePahe.ng") { ProviderGrid(provider: .animePaheNG) }
+                    }
                 }
             } else if shelf.titles.isEmpty {
                 Text("No titles available.").foregroundStyle(.secondary)
@@ -94,6 +98,7 @@ struct SourceShelf: View {
 
 struct SearchScreen: View {
     let sources: [AnimeProvider]
+    var initialTitle: String = ""
     @State private var entered = ""
     @State private var request = Request()
     @State private var results: [AnimeProvider: CatalogueShelf] = [:]
@@ -139,6 +144,12 @@ struct SearchScreen: View {
             .padding(64)
         }
         .background { TVBackdrop() }
+        .onAppear {
+            if !initialTitle.isEmpty, request.query.isEmpty {
+                entered = initialTitle
+                search()
+            }
+        }
         .onChange(of: sources) { _, available in
             if let filter, !available.contains(filter) { self.filter = nil }
             if !request.query.isEmpty { search() }
@@ -191,6 +202,26 @@ struct SearchScreen: View {
     private struct SearchResult: Sendable {
         let provider: AnimeProvider
         let shelf: CatalogueShelf
+    }
+}
+
+private struct OtherSourcesButton: View {
+    let series: Series
+    @AppStorage("disabledProviders") private var disabledProviders = ""
+    @State private var searching = false
+
+    var body: some View {
+        let disabled = Set(disabledProviders.split(separator: ",").map(String.init))
+        let others = AnimeProvider.allCases.filter { $0 != series.provider && !disabled.contains($0.rawValue) }
+        if !others.isEmpty {
+            Button("Find on Other Sources", systemImage: "magnifyingglass") { searching = true }
+                .fullScreenCover(isPresented: $searching) {
+                    NavigationStack {
+                        SearchScreen(sources: others, initialTitle: series.title)
+                            .onExitCommand { searching = false }
+                    }
+                }
+        }
     }
 }
 
@@ -281,6 +312,7 @@ struct SeriesScreen: View {
     @State private var loadingEpisodes = false
     @State private var launch: EpisodeLaunch?
     @State private var lastEpisodeID: String?
+    @State private var expanded = false
     @FocusState private var episodeFocus: String?
 
     private var shown: Series { details?.series ?? series }
@@ -299,7 +331,13 @@ struct SeriesScreen: View {
                         if let entry = library.resumableEpisode(for: shown), entry.hiddenFromContinueWatching == true {
                             ContinueWatchingAction(entry: entry)
                         }
-                        if let summary = shown.synopsis { Text(summary).foregroundStyle(.secondary).lineLimit(5) }
+                        if let summary = shown.synopsis {
+                            Text(summary).foregroundStyle(.secondary).lineLimit(expanded ? nil : 4)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if summary.count > 180 {
+                                Button(expanded ? "Show Less" : "Full Description") { expanded.toggle() }
+                            }
+                        }
                     }
                 }
                 if let details, details.editions.count > 1 {
@@ -329,13 +367,16 @@ struct SeriesScreen: View {
         if let detailError {
             Text(detailError).foregroundStyle(.secondary)
             Button("Retry") { detailRevision += 1 }
+            OtherSourcesButton(series: shown)
         } else if details == nil || loadingEpisodes {
             ProgressView("Loading episodes…")
         } else if let episodeError {
             Text(episodeError).foregroundStyle(.secondary)
             Button("Retry") { episodeRevision += 1 }
+            OtherSourcesButton(series: shown)
         } else if episodes.isEmpty {
             Text("No episodes are available.").foregroundStyle(.secondary)
+            OtherSourcesButton(series: shown)
         } else {
             LazyVStack(alignment: .leading, spacing: 12) {
                 // Keep the playback queue chronological even when browsing newest first.
@@ -376,7 +417,7 @@ struct SeriesScreen: View {
                systemImage: state?.watched == true ? "arrow.uturn.backward" : "checkmark.circle") {
             let finished = state?.watched != true
             library.record(shown, episode, seconds: finished ? (state?.seconds ?? 0) : 0,
-                           duration: state?.duration, watched: finished)
+                           duration: state?.duration, watched: finished, queue: episodes)
         }
         if let state, library.resumableEpisode(for: shown)?.id == state.id {
             ContinueWatchingAction(entry: state)
@@ -411,6 +452,7 @@ struct SeriesScreen: View {
             guard edition == selected else { return }
             var ids = Set<String>()
             episodes = result.filter { ids.insert($0.id).inserted }
+            library.updateQueue(episodes, for: shown)
         } catch {
             guard !Task.isCancelled, edition == selected else { return }
             episodeError = error.localizedDescription
@@ -467,6 +509,7 @@ struct EpisodePlayer: View {
                     if let error {
                         Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         Button("Retry") { revision += 1 }
+                        OtherSourcesButton(series: launch.series)
                     } else if end {
                         Text("Episode finished").foregroundStyle(.secondary)
                         if let next { Button("Play Next Episode") { advance(to: next) }.buttonStyle(.borderedProminent) }
@@ -482,7 +525,8 @@ struct EpisodePlayer: View {
                 let playing = episode
                 PlaybackView(videos: videos, close: close, startAt: resumeAt,
                              progress: { seconds, duration, finished in
-                    library.record(launch.series, playing, seconds: seconds, duration: duration, watched: finished ? true : nil)
+                    library.record(launch.series, playing, seconds: seconds, duration: duration,
+                                   watched: finished ? true : nil, queue: queue)
                 }, ended: {
                     if autoplay, let next { advance(to: next) } else { end = true }
                 })

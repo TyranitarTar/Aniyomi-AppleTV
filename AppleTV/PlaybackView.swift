@@ -416,7 +416,7 @@ private final class CaptionOverlay: UIView {
         let scale = bounds.height / 360
         let lineHeight = 26 * scale
         let size = lineHeight * 2048 / 2701
-        let margin = 23 * scale
+        let margin = sideways ? height * 0.40 : 23 * scale
         let maxWidth = width * 600 / 640
         for top in [false, true] {
             var lines: [(text: NSString, font: UIFont)] = []

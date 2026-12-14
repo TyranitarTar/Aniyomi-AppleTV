@@ -21,7 +21,7 @@ struct NativeCatalogue: Sendable {
         case .animeKai: URL(string: "https://animekaitv.to/")!
         case .animePaheNG: URL(string: "https://animepahe.ng/")!
         case .animePahe: URL(string: "https://animepahe.pw/")!
-        case .animeSama: URL(string: "https://anime-sama.to/")!
+        case .animeSama: URL(string: "https://anime-sama.tv/")!
         }
     }
 
@@ -35,7 +35,7 @@ struct NativeCatalogue: Sendable {
     }
 
     func details(_ title: Series) async throws -> SeriesDetails {
-        guard var page = safeURL(title.page?.absoluteString ?? "", relativeTo: base, sameHost: true) else {
+        guard var page = safeURL(title.page?.currentCatalogueURL.absoluteString ?? "", relativeTo: base, sameHost: true) else {
             throw SourceFailure.changed
         }
         let doc: Document
@@ -51,9 +51,17 @@ struct NativeCatalogue: Sendable {
         }
         var series = title
         series.page = page
-        let synopsis = provider == .animePaheNG ? ".synp .entry-content" : "div.desc, .anime-synopsis, #synopsis, .anime-summary"
-        series.synopsis = try doc.text(synopsis)
-            ?? doc.meta("description", attribute: "name")
+        let synopsis: String
+        switch provider {
+        case .animeKai: synopsis = ".synopsis .content, .anime-synopsis, #synopsis"
+        case .animePaheNG: synopsis = ".synp .entry-content, [itemprop=description]:not(meta)"
+        case .animePahe: synopsis = ".anime-summary, .anime-synopsis"
+        case .animeSama: synopsis = "#synopsisText, #synopsis, .oe-synopsis p"
+        }
+        series.synopsis = try doc.text(synopsis) ?? title.synopsis
+        if series.synopsis == nil, provider == .animeSama {
+            series.synopsis = try doc.meta("description", attribute: "name")
+        }
         series.backdrop = try doc.meta("og:image").flatMap { safeURL($0, relativeTo: page) } ?? title.backdrop
         if provider == .animeSama {
             return SeriesDetails(series: series, editions: try samaEditions(doc, page: page))
@@ -253,9 +261,29 @@ struct NativeCatalogue: Sendable {
         let doc = try await http.document(episode.page)
         let direct = try directMedia(doc, page: episode.page, label: provider.name)
         if !direct.isEmpty { return direct }
-        guard let frame = try doc.select("#pembed iframe[src]").first(),
-              let embed = safeURL(try frame.attr("src"), relativeTo: episode.page),
-              embed.host == "www.blogger.com", embed.path == "/video.g" else { return [] }
+        var frames = try doc.select("#pembed iframe[src]").map { try $0.attr("src") }
+        for option in try doc.select("select option[value]").prefix(12) {
+            guard let html = Data(base64Encoded: try option.attr("value")), html.count < 8192,
+                  let snippet = String(data: html, encoding: .utf8),
+                  let src = try SwiftSoup.parseBodyFragment(snippet).select("iframe[src]").first()?.attr("src") else { continue }
+            frames.append(src)
+        }
+        var seen = Set<URL>()
+        for raw in frames {
+            guard let embed = safeURL(raw, relativeTo: episode.page), seen.insert(embed).inserted else { continue }
+            try Task.checkCancellation()
+            if embed.host == "www.blogger.com", embed.path == "/video.g" {
+                if let links = try? await bloggerMedia(embed, episode: episode), !links.isEmpty { return links }
+            } else if embed.host == "fembed.co", embed.path.hasPrefix("/embed/") {
+                if let links = try? await embedMedia(embed, referer: episode.page, label: provider.name),
+                   !links.isEmpty { return links }
+            }
+        }
+        try Task.checkCancellation()
+        throw SourceFailure.unsupportedPahePlayer
+    }
+
+    private func bloggerMedia(_ embed: URL, episode: SeriesEpisode) async throws -> [MediaLink] {
         let player = try await http.document(embed, headers: ["Referer": episode.page.absoluteString])
         guard let wizard = try player.select("c-wiz[data-p]").first(),
               let formats = try BloggerMedia.formats(in: wizard.attr("data-p")) else { return [] }
@@ -327,7 +355,7 @@ struct NativeCatalogue: Sendable {
     }
 
     private func samaEpisodePage(_ url: URL) async throws -> SamaEpisodePage {
-        let doc = try await http.document(url)
+        let doc = try await http.document(url.currentCatalogueURL)
         let script = try doc.scriptText()
         let groups = captures(#"\bvar\s+eps\d+\s*=\s*(\[[^\]]*\])"#, in: script).compactMap {
             try? JSONDecoder().decode([String].self, from: Data($0[1].utf8))
@@ -350,7 +378,7 @@ struct NativeCatalogue: Sendable {
             if value.hasPrefix("lien:"), let ticket = page.ticket {
                 let response: SamaLink? = try? await http.json(
                     endpoint("api/lien.php", ["j": ticket, "l": String(value.dropFirst(5))]),
-                    headers: ["Referer": episode.page.absoluteString]
+                    headers: ["Referer": episode.page.currentCatalogueURL.absoluteString]
                 )
                 guard let response else { continue }
                 address = response.u
@@ -358,7 +386,7 @@ struct NativeCatalogue: Sendable {
                 address = value
             }
             guard let url = safeURL(address, relativeTo: base) else { continue }
-            result += (try? await embedMedia(url, referer: episode.page,
+            result += (try? await embedMedia(url, referer: episode.page.currentCatalogueURL,
                                              label: "\(episode.edition.language.label) · \(url.host ?? "Anime-Sama")")) ?? []
         }
         try Task.checkCancellation()
@@ -475,6 +503,7 @@ enum SourceFailure: LocalizedError {
     case noMedia
     case encodedPlayer
     case accessBlocked
+    case unsupportedPahePlayer
     case http(Int)
 
     var errorDescription: String? {
@@ -483,6 +512,7 @@ enum SourceFailure: LocalizedError {
         case .noMedia: "The source did not return a stream this version can play."
         case .encodedPlayer: "AnimeKai returned a player response this version could not read."
         case .accessBlocked: "The source’s access protection blocked this request (HTTP 403)."
+        case .unsupportedPahePlayer: "This AnimePahe.ng episode has no compatible video server. Try another source."
         case .http(403): "The source refused the request (HTTP 403)."
         case .http(429): "This source is busy. Wait before retrying."
         case .http(let status): "The source returned HTTP \(status). Try again later."

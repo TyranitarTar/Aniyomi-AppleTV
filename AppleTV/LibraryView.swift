@@ -8,6 +8,43 @@ final class LibraryStore: ObservableObject {
     var favorites: [Series] { library.data.favorites }
     var continueWatching: [SavedEpisode] { library.continueWatching }
     @Published var favoriteError = false
+    private var lastChecked: [String: Date] = [:]
+    private var checking = Set<String>()
+
+    func refreshUpcoming(_ sources: [AnimeProvider]) async {
+        let entries = library.latestEntries.filter {
+            $0.watched && $0.hiddenFromContinueWatching != true && $0.nextEpisode == nil
+                && sources.contains($0.series.provider)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for provider in sources {
+                let pending = entries.filter { $0.series.provider == provider }
+                group.addTask {
+                    for entry in pending {
+                        guard !Task.isCancelled else { return }
+                        await self.checkUpcoming(entry)
+                    }
+                }
+            }
+        }
+    }
+
+    private func checkUpcoming(_ entry: SavedEpisode) async {
+        guard lastChecked[entry.id].map({ Date().timeIntervalSince($0) >= 900 }) ?? true,
+              checking.insert(entry.id).inserted else { return }
+        defer { checking.remove(entry.id) }
+        do {
+            let queue = try await NativeCatalogue(provider: entry.series.provider).episodes(in: entry.episode.edition)
+            try Task.checkCancellation()
+            guard library.data.history.first(where: { $0.series.id == entry.series.id })?.id == entry.id else { return }
+            library.updateQueue(queue, for: entry.series)
+            lastChecked[entry.id] = Date()
+        } catch { /* Leave progress intact and retry on the next visit. */ }
+    }
+
+    func updateQueue(_ queue: [SeriesEpisode], for series: Series) {
+        library.updateQueue(queue, for: series)
+    }
 
     func resumableEpisode(for series: Series) -> SavedEpisode? { library.resumableEpisode(for: series) }
 
@@ -23,8 +60,12 @@ final class LibraryStore: ObservableObject {
         library.data.history.first { $0.series.id == series.id && $0.episode.id == episode.id }
     }
 
-    func record(_ series: Series, _ episode: SeriesEpisode, seconds: Double, duration: Double?, watched: Bool? = nil) {
-        library.record(series, episode: episode, seconds: seconds, duration: duration, watched: watched)
+    func record(_ series: Series, _ episode: SeriesEpisode, seconds: Double, duration: Double?, watched: Bool? = nil,
+                queue: [SeriesEpisode] = []) {
+        library.record(series, episode: episode, seconds: seconds, duration: duration, watched: watched, queue: queue)
+        if watched == true && queue.isEmpty, let entry = library.data.history.first, entry.nextEpisode == nil {
+            Task { await checkUpcoming(entry) }
+        }
     }
 
     func edition(for series: Series) -> String? {
@@ -65,7 +106,7 @@ struct ContinueWatchingAction: View {
 
     var body: some View {
         let hidden = entry.hiddenFromContinueWatching == true
-        Button(hidden ? "Restore to Continue Watching" : "Remove from Continue Watching",
+        Button(hidden ? "Restore to Resume Playing" : "Remove from Resume Playing",
                systemImage: hidden ? "plus.circle" : "minus.circle") {
             library.setContinueWatching(hidden, for: entry.series)
         }
@@ -141,7 +182,7 @@ struct ContinueShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Continue Watching").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("Resume Playing").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 30) {
                     ForEach(library.continueWatching) { entry in
@@ -157,7 +198,7 @@ struct ContinueShelf: View {
                                     }
                                     .clipShape(.rect(cornerRadius: 16))
                                 Text(entry.series.title).font(.headline).lineLimit(1)
-                                Text(episodeCaption(entry))
+                                Text((entry.isUpNext ? "Up Next · " : "") + episodeCaption(entry))
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .frame(width: 350, alignment: .leading)
