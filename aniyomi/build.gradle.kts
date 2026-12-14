@@ -20,16 +20,16 @@ android {
         create("animeKai") {
             dimension = "source"
             applicationId = "eu.kanade.tachiyomi.animeextension.en.animetvkai"
-            versionCode = 4
-            versionName = "14.4"
+            versionCode = 5
+            versionName = "14.5"
             manifestPlaceholders["extensionName"] = "Aniyomi: AnimeKai (Mizuyomi)"
             manifestPlaceholders["sourceClass"] = "animetv.extensions.AnimeKai"
         }
         create("animeSama") {
             dimension = "source"
             applicationId = "eu.kanade.tachiyomi.animeextension.fr.animetvsama"
-            versionCode = 4
-            versionName = "14.4"
+            versionCode = 5
+            versionName = "14.5"
             manifestPlaceholders["extensionName"] = "Aniyomi: Anime-Sama (Mizuyomi)"
             manifestPlaceholders["sourceClass"] = "animetv.extensions.AnimeSama"
         }

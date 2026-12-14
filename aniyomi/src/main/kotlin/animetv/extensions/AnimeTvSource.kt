@@ -67,13 +67,15 @@ abstract class AnimeTvSource : AnimeHttpSource() {
         return call.execute().use { it.document() }
     }
 
-    protected fun json(url: HttpUrl, referer: HttpUrl): JSONObject {
+    protected fun json(url: HttpUrl, referer: HttpUrl, timeoutSeconds: Long? = null): JSONObject {
         val ajaxHeaders = headers.newBuilder()
             .set("Accept", "application/json")
             .set("Referer", referer.toString())
             .set("X-Requested-With", "XMLHttpRequest")
             .build()
-        return client.newCall(request(url, ajaxHeaders)).execute().use {
+        val call = client.newCall(request(url, ajaxHeaders))
+        timeoutSeconds?.let { call.timeout().timeout(it, TimeUnit.SECONDS) }
+        return call.execute().use {
             JSONObject(it.bodyText()).apply {
                 val status = optInt("status")
                 if (status >= 400) throw IOException("$name returned HTTP $status")

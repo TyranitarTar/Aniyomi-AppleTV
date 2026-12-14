@@ -1,6 +1,14 @@
 package animetv.extensions
 
+import android.os.SystemClock
 import android.util.Base64
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.SAnime
@@ -14,7 +22,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.concurrent.TimeUnit
@@ -28,6 +35,15 @@ class AnimeKai : AnimeTvSource() {
     override val name = "AnimeKai (Mizuyomi)"
     override val lang = "en"
     override val baseUrl = "https://animekaitv.to"
+
+    private data class ServerIds(val expires: Long, val byNumber: Map<String, String>)
+    private val episodes = LruCache<String, ServerIds>(8)
+    private val requests = Semaphore(4)
+
+    // Preserve site ordering even when a later mirror finishes first.
+    private fun <T, R> parallel(items: List<T>, work: (T) -> R): List<R> = runBlocking {
+        items.map { item -> async(Dispatchers.IO) { requests.withPermit { work(item) } } }.awaitAll()
+    }
 
     override fun popularAnimeRequest(page: Int) = request(endpoint("/most-viewed/", "page" to page.toString()))
 
@@ -60,15 +76,14 @@ class AnimeKai : AnimeTvSource() {
 
     override fun episodeListParse(response: Response): List<SEpisode> {
         val page = response.request.url
-        return episodeLinks(response.document(), page).mapNotNull { link ->
-            val number = link.attr("data-num")
+        return episodeLinks(response.document(), page).keys.mapNotNull { number ->
             val ordinal = number.toFloatOrNull()?.takeIf(Float::isFinite) ?: return@mapNotNull null
             val path = episodeUrl(page, number).encodedPath
             episode("Episode $number", ordinal, path)
         }.distinctBy { it.url }.sortedByDescending { it.episode_number }
     }
 
-    private fun episodeLinks(doc: Document, page: HttpUrl): List<Element> {
+    private fun episodeLinks(doc: Document, page: HttpUrl): Map<String, String> {
         val item = doc.selectFirst("#watch-main[data-id]") ?: doc.selectFirst("[data-id], [data-tip]")
         val id = item?.attr("data-id")?.ifBlank { item.attr("data-tip") }
             ?.takeIf { identifier.matches(it) } ?: throw IOException("AnimeKai episode list is unavailable")
@@ -76,7 +91,9 @@ class AnimeKai : AnimeTvSource() {
             .addQueryParameter("vrf", KaiQuery.encode(id)).build()
         val result = json(url, page).getString("result")
         return Jsoup.parseBodyFragment(result).select("a[data-num][data-ids]")
-            .filterTo(mutableListOf()) { it.attr("data-ids").isNotBlank() }
+            .toList().filter { it.attr("data-ids").isNotBlank() }
+            .associate { it.attr("data-num") to it.attr("data-ids") }
+            .also { episodes.put(page.encodedPath.trimEnd('/'), ServerIds(SystemClock.elapsedRealtime() + 300_000, it)) }
     }
 
     private fun episodeUrl(series: HttpUrl, number: String): HttpUrl =
@@ -87,33 +104,48 @@ class AnimeKai : AnimeTvSource() {
         val page = localUrl(episode.url) ?: throw IOException("Invalid AnimeKai episode URL")
         val series = localUrl(page.encodedPath.substringBeforeLast('/')) ?: throw IOException("Invalid series URL")
         val number = page.pathSegments.last().removePrefix("ep-")
-        val servers = episodeLinks(document(series), series).firstOrNull { it.attr("data-num") == number }
-            ?.attr("data-ids") ?: throw IOException("AnimeKai episode is unavailable")
+        val cached = episodes[series.encodedPath]?.takeIf { it.expires > SystemClock.elapsedRealtime() }
+            ?.byNumber?.get(number)
+        if (cached != null) {
+            val streams = mirror { resolveServers(page, cached) }
+            if (streams.isNotEmpty()) return streams
+        }
+        val servers = episodeLinks(document(series), series)[number]
+            ?: throw IOException("AnimeKai episode is unavailable")
+        return resolveServers(page, servers)
+    }
+
+    private fun resolveServers(page: HttpUrl, servers: String): List<Video> {
         val result = json(endpoint("/ajax/server/list", "servers" to servers), page).getString("result")
         val nodes = Jsoup.parseBodyFragment(result).select("[data-link-id]:not(.download-icon)")
-        val captions = mutableMapOf<String, Track?>()
-        return nodes.take(8).flatMap { server ->
-            val id = server.attr("data-link-id")
-            if (id.isBlank()) return@flatMap emptyList()
+            .toList().filter { it.attr("data-link-id").isNotBlank() }.distinctBy { it.attr("data-link-id") }.take(8)
+        val streams = parallel(nodes) { server ->
             mirror {
-                val embed = json(endpoint("/ajax/server", "get" to id), page)
+                val id = server.attr("data-link-id")
+                val embed = json(endpoint("/ajax/server", "get" to id), page, 5)
                     .getJSONObject("result").getString("url")
                 val url = resolve(embed, page) ?: return@mirror emptyList()
                 val edition = server.closest("[data-type]")?.attr("data-type").orEmpty().uppercase()
                 val label = "$edition ${server.text().ifBlank { url.host }}".trim()
                 if (playable(url)) listOf(video(url, label, page)) else playerVideos(url, page, label)
             }
-        }.sortedBy { video ->
+        }.flatten().sortedBy { video ->
             when {
                 video.quality.startsWith("DUB ") -> 3
                 video.subtitleTracks.any { english.matches(it.lang) } -> 0
                 video.subtitleTracks.isNotEmpty() -> 1
                 else -> 2
             }
-        }.distinctBy { it.videoUrl }.map { stream ->
+        }.distinctBy { it.videoUrl }
+        val englishTracks = streams.mapNotNull { stream ->
+            stream.subtitleTracks.firstOrNull { english.matches(it.lang) }?.let { it to stream }
+        }.distinctBy { it.first.url }
+        val captions = parallel(englishTracks) { (track, stream) ->
+            track.url to inlineEnglish(track, stream)
+        }.toMap()
+        return streams.map { stream ->
             val tracks = stream.subtitleTracks
             val en = tracks.firstOrNull { english.matches(it.lang) } ?: return@map stream
-            if (en.url !in captions) captions[en.url] = inlineEnglish(en, stream)
             val inline = captions[en.url] ?: return@map stream
             Video(stream.url, stream.quality, stream.videoUrl, headers = stream.headers,
                 subtitleTracks = listOf(inline, Track(en.url, "English (remote)")) + (tracks - en))
@@ -141,7 +173,7 @@ class AnimeKai : AnimeTvSource() {
     }
 
     private fun playerVideos(url: HttpUrl, referer: HttpUrl, label: String): List<Video> {
-        val doc = document(url, referer)
+        val doc = document(url, referer, timeoutSeconds = 5)
         val page = resolve(doc.location(), url) ?: return emptyList()
         val direct = directVideos(doc, page, label)
         if ("/stream/" !in page.encodedPath) return direct
@@ -156,7 +188,7 @@ class AnimeKai : AnimeTvSource() {
             .addQueryParameter("id", id).addQueryParameter("st", "other").apply {
                 page.queryParameter("s")?.let { addQueryParameter("s", it) }
             }.build()
-        val payload = json(source, page)
+        val payload = json(source, page, 5)
         val addresses = when (val sources = payload.opt("sources")) {
             is String -> listOf(sources)
             is JSONArray -> (0 until sources.length()).mapNotNull { sources.optJSONObject(it)?.optString("file") }

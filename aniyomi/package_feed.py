@@ -11,7 +11,7 @@ from zipfile import ZipFile
 SOURCES = {
     "eu.kanade.tachiyomi.animeextension.en.animetvkai": ("AnimeKai (Mizuyomi)", "en", "https://animekaitv.to", "7714584944046187504"),
     "eu.kanade.tachiyomi.animeextension.en.animetvpahe": ("AnimePahe (Mizuyomi)", "en", "https://animepahe.ng", "7539197491738241031"),
-    "eu.kanade.tachiyomi.animeextension.fr.animetvsama": ("Anime-Sama (Mizuyomi)", "fr", "https://anime-sama.to", "4537718183746834725"),
+    "eu.kanade.tachiyomi.animeextension.fr.animetvsama": ("Anime-Sama (Mizuyomi)", "fr", "https://anime-sama.tv", "4537718183746834725"),
 }
 PROJECT = "https://github.com/TyranitarTar/Mizuyomi-Android"
 APPLE_TV = Path(__file__).resolve().parents[1] / "AppleTV"

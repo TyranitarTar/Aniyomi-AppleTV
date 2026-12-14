@@ -26,7 +26,7 @@ class AnimeSama : AnimeTvSource() {
     override val id: Long = 4537718183746834725L
     override val name = "Anime-Sama (Mizuyomi)"
     override val lang = "fr"
-    override val baseUrl = "https://anime-sama.to"
+    override val baseUrl = "https://anime-sama.tv"
     private val presentations = LruCache<String, CachedPresentation>(384)
     private val presentationRequests = Semaphore(4)
 

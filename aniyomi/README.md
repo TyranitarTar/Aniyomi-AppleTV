@@ -4,9 +4,15 @@
 | --- | --- | --- |
 | AnimeKai (Mizuyomi) | EN | Streams and subtitles supplied by `animekaitv.to` |
 | AnimePahe (Mizuyomi) | EN | English-subtitled catalogue and playback from `animepahe.ng` |
-| Anime-Sama (Mizuyomi) | FR | VF and VOSTFR from `anime-sama.to` |
+| Anime-Sama (Mizuyomi) | FR | VF and VOSTFR from `anime-sama.tv` |
 
 These are Android extensions for Aniyomi. Their Kotlin adapters reuse the site behavior learned in Miwayomi and the standalone Apple TV client, including AnimeKai player responses, per-mirror headers, and Anime-Sama season and episode parsing. Anime-Sama puts both languages in the video list for one episode, with one progress entry across languages. Each extension has its own package and source ID so it can coexist with similarly named extensions.
+
+## 14.5
+
+- Anime-Sama now uses anime-sama.tv. Existing library entries keep their source ID and relative paths.
+- AnimeKai reuses episode server IDs for five minutes and checks up to four mirrors concurrently. SUB and DUB options retain their display order.
+- AnimePahe remains on 14.4.
 
 ## 14.4
 
